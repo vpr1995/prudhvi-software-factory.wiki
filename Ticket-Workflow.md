@@ -24,11 +24,12 @@ A ticket moves in this order:
 | `agent:in-progress` | An agent works on this ticket now.                                             |
 | `needs-human`       | The agent stopped. A human must act. The ticket has a comment that tells why.  |
 | `blocked`           | Another ticket or an outside event blocks the work.                            |
+| `risk:low`, `risk:medium`, `risk:high` | The risk tier of a PR. The agent sets one on each PR: the highest tier that matches a changed path. The label is for the reviewer. Nothing reads it. |
 
 ## Rules
 
 1. The owner grooms the board. The owner writes and orders the tickets.
-2. Each issue has three parts: **Context**, **Acceptance**, **Notes**.
+2. Create each issue with the Ticket issue form ([ticket.yml](https://github.com/vpr1995/prudhvi-software-factory/blob/main/.github/ISSUE_TEMPLATE/ticket.yml)). It has these fields: **Context**, **Acceptance**, **Risk tier**, **Notes**, and a Definition of Done checkbox. Blank issues are off.
 3. Only a human edits Acceptance. An agent never changes it. An agent can ask for a change in a comment.
 4. A ticket is Ready only when it has the `agent:ready` label and an Acceptance list.
 5. Each issue links to [[Definition of Done]]. The Definition of Done applies to every ticket.
@@ -40,16 +41,12 @@ A ticket moves in this order:
    - The PR had 3 failed review rounds ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 12).
 10. A blocked ticket gets the `blocked` label and a comment that names the blocker.
 
-## Agent loop (planned, not active)
+## Work on a ticket
 
-The loop does not exist yet. It starts only after the owner says so. Until then, the owner starts each ticket by hand.
+The owner starts each ticket by hand. There is no bot account. The agent works under the owner's GitHub user. The owner reviews and merges each PR. GitHub does not enforce this.
 
-The planned loop:
-
-1. List the open issues with the label `agent:ready`. Skip any issue with `needs-human` or `blocked`.
-2. Take the first issue on the board. Add `agent:in-progress`. Move it to In progress.
-3. Read the issue, [[Definition of Done]], and the repo `CLAUDE.md`.
-4. Create a branch. Do the work. Run `rush verify` by hand and keep the output.
-5. Open one PR with `Closes #n`. Move the ticket to In review.
-6. Fix review findings. After 3 failed rounds, add `needs-human`, write a comment, and stop.
-7. After the merge, GitHub closes the issue. Remove `agent:in-progress`. Take the next ticket.
+1. Read the issue, [[Definition of Done]], and the repo `CLAUDE.md`.
+2. Create a branch. Do the work. Run `rush verify` by hand and keep the output.
+3. Open one PR with `Closes #n`. Set one `risk:*` label.
+4. Fix review findings. After 3 failed rounds, add `needs-human`, write a comment, and stop.
+5. After the merge, GitHub closes the issue.

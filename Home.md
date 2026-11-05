@@ -4,7 +4,7 @@ This wiki holds the planning documents and the ticket rules for the repo. Agent 
 
 ## Pages
 
-- [[Plan]]: the approved plan for the build.
+- [[Plan]]: the plan of record. It describes the current repo.
 - [[Status]]: the build status and the resume guide.
 - [[Definition of Done]]: the checklist that each ticket must pass.
 - [[Ticket Workflow]]: how a ticket moves from Backlog to Done.

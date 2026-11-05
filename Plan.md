@@ -1,280 +1,177 @@
-Moved from `docs/build/plan.md` on 2026-10-30.
+Moved from `docs/build/plan.md` on 2026-10-30. Rewritten on 2026-11-05 to describe the current repo.
 
-# Plan: Agent-Safe Rush Monorepo (copy)
+# Plan: Agent-Safe Rush Monorepo
 
-Copy of the approved plan from `~/.claude/plans/i-want-to-build-inherited-starfish.md`, kept in the repo so a new session can resume. Section 13 holds the status at the Wave 2 pause. The live resume guide is [[Status]].
-
-**Update 2026-11-04 (PR #43).** The repo owner removed the gate system, the Claude Code hooks, the gate fixtures, and the Python and Go support. **Gate strategy: to be rethought (owner, 2026-11-04).** Sections and items that no longer apply are marked "Dropped" or "removed in PR #43". The section numbers stay. Where an item needed a gate, the text now names the current mechanism: git hooks (pre-commit, commit-msg, pre-push) and `ci.yml`. See [[Status]] section 0 for the current state.
+This page is the plan of record. It describes what the repo is today. The repo docs hold the detail: [docs/](https://github.com/vpr1995/prudhvi-software-factory/tree/main/docs). The live resume guide is [[Status]]. The original plan facts that changed are in the History section at the end.
 
 ## Context
 
-The repo `projects-monorepo` is empty. It has no commits. The branch is `master`.
+The repo `vpr1995/prudhvi-software-factory` is a Rush monorepo (TypeScript, AWS CDK). The default branch is `main`. Agents write most of the code. Humans do not read each diff. The repo uses the layered flow from the article "Solving code review at Anthropic":
 
-Agents will write most of the code in this repo. Humans will not read each diff. The original plan used gates to keep the code quality high and hard to weaken. PR #43 dropped the gates (see the update above).
+1. The agent verifies its work before the PR (`rush verify`, the `verify` skill).
+2. Reviewer agents run locally on the diff (`pre-pr`, `bug-hunt`, `/security-review`).
+3. CI runs on each PR. The checks `ci-result` and `gitleaks` are required.
+4. The owner reviews and merges each PR. CODEOWNERS marks the paths that need the owner's review.
+5. Feature flags come from `packages/flags`.
+6. A revert PR is the rollback ([rollback runbook](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/runbooks/rollback.md)).
 
-This plan applies the layered flow from the article "Solving code review at Anthropic":
+Stack:
 
-1. Verify work before the PR.
-2. Run AI review and security review on each PR.
-3. Run blocking CI.
-4. Set human approval by risk.
-5. Use a merge queue.
-6. Use flags and staged release.
-7. Make rollback fast.
-
-User decisions:
-
-- Monorepo tool: **Rush.js**, with pnpm.
-- Layout: `projects/<name>/`. Each project has its own `contracts`, plus **Next.js** (web), **Fastify** (api), or both, plus its own CDK `infra`.
-- Infrastructure as code: **AWS CDK**.
-- CI: **GitHub + GitHub Actions**.
-- Scope: full scaffold. It includes two sample projects, and they pass all checks.
-
-Rule for all phases: **each phase leaves the repo green.** Make a commit at the end of each phase.
-
----
+- Monorepo tool: **Rush.js** 5.181.0 with pnpm 10.34.7. Node 24.11.1.
+- Layout: `projects/<name>/` (one Rush project for each product), `packages/*` (shared code), `platform/infra` (shared AWS resources), `tooling/*`.
+- Web: **Next.js**. API: **Fastify** on Lambda. Infrastructure: **AWS CDK**, Lambda first. Language: TypeScript ~7.0.2 only.
+- CI: GitHub Actions. Tasks: GitHub Issues ([[Ticket Workflow]]).
 
 ## 1. Repo layout
 
 ```
 .claude/
-  settings.json            # permissions only (hooks removed in PR #43)
-  skills/                  # project skills
-  agents/                  # fresh-context reviewer subagents
+  settings.json            # permission rules and the lint-on-edit hook
+  skills/                  # project skills (section 4)
+  agents/                  # read-only reviewer agents
 .github/
-  workflows/               # CI (high risk, human review)
+  workflows/               # ci.yml, secrets.yml, warm-cache.yml
+  actions/repo-setup/      # shared job setup
+  ISSUE_TEMPLATE/          # ticket.yml issue form
   CODEOWNERS
   pull_request_template.md
-  rulesets/                # JSON for the gh api script
 projects/
-  <project-name>/          # one product. Each part below is one Rush project.
-    contracts/             # Zod schemas + types for THIS project only (always present)
-    web/                   # Next.js (App Router) – optional
-    api/                   # Fastify – optional
-    infra/                 # AWS CDK app for THIS project (stacks for its web/api)
-  sample-fullstack/        # sample: contracts + web + api + infra
-  sample-api-only/         # sample: contracts + api + infra
+  sample/                  # every part: src/contracts, src/api, web, bin + lib (CDK), bruno
+  national-parks-tracker/  # static Next.js site and a stub CDK app
 packages/                  # shared, project-neutral code
-  flags/                   # feature flag client (typed flag names)
-  logger/                  # pino wrapper
-  result/                  # Result<T, E> + AppError base
-  cdk-constructs/          # shared, cdk-nag-clean L3 constructs (api service, web site)
+  cdk-constructs/          # Lambda, HTTP API, SSM read helpers, project Cognito client
+  flags/  logger/  result/  telemetry/
+platform/
+  infra/                   # shared AWS resources (Cognito user pool, SSM parameters)
 tooling/
-  eslint-config/           # flat config (high risk)
-  tsconfig/                # base tsconfigs (high risk)
-  vitest-config/           # shared config + coverage thresholds (high risk)
+  eslint-config/  tsconfig/  vitest-config/  templates/
 common/
   config/rush/             # rush configs, command-line.json, pnpm-lock
-  git-hooks/               # pre-commit, commit-msg, pre-push
-  autoinstallers/          # lint-staged, commitlint, prettier
+  git-hooks/               # pre-commit, commit-msg, pre-push and more
+  autoinstallers/          # lint-staged, commitlint, security tools, knip
 evals/reviewer/            # incident cases for the reviewer
-scripts/                   # git hook and security scripts (gate scripts removed in PR #43)
+scripts/                   # git hook, security, and quality scripts
 CLAUDE.md  REVIEW.md  AGENTS.md -> CLAUDE.md symlink
-docs/  (adr/, standards/, runbooks/)
+docs/  (adr/, standards/, guides/, runbooks/, templates/)
 rush.json
 ```
 
-Rush project names: `@<project>/contracts`, `@<project>/web`, `@<project>/api`, `@<project>/infra`, `@shared/<pkg>`, `@tooling/<pkg>`.
+Rush project names use the npm scope `@vprprudhvi/`: `tooling-<x>`, `shared-<x>` (`packages/<x>`), `<project>` (`projects/<project>`), and `platform-infra`.
 
-Rush tags: `project:<name>`, `kind:web|api|contracts|infra`, `shared`, `tooling`. Use `rush build --only tag:project:<name>` to build one product.
+Rush tags: `project/<name>` for a project, `shared` for `packages/*`, `tooling` for `tooling/*`, and `platform` for `platform/infra`. Rush does not allow a colon in a tag.
 
-A project has `contracts` + at least one of `web` / `api`. The `new-project` skill makes the folders and adds the Rush entries.
+A project is one Rush project with one `package.json` ([ADR 0010](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/adr/0010-single-package-projects.md)). A part is a folder, never a package. All parts are optional: `src/contracts` and `src/api` (with `bruno/`), `web/`, and `bin/` + `lib/` (CDK app). `rush new --project <name>` makes a bare project. `rush add-part --project <name> --part <node|web|infra>` adds a part. `rush new --library <name>` makes a shared package. The [scaffold skill](https://github.com/vpr1995/prudhvi-software-factory/blob/main/.claude/skills/scaffold/SKILL.md) covers these commands.
 
-Only `packages/*` get `shouldPublish: true`. Project parts and tooling do not publish. This stops change-file noise. `rush change --verify` only checks projects that publish.
+Only `packages/*` have `shouldPublish: true`. Projects, `platform/infra`, and tooling do not publish. `rush change --verify` is a manual step. CI does not run it.
 
-Import rules (enforced in §2.2):
+Import rules (enforced by `eslint-plugin-boundaries` in `tooling/eslint-config`):
 
-- `web` → own `contracts` + `packages/*`. Never `api`.
-- `api` → own `contracts` + `packages/*`. Never `web`.
-- `contracts` → only `zod`. No imports from `web`, `api`, `infra`.
-- `infra` → own `contracts` (types only) + `packages/cdk-constructs`.
-- A project never imports another project. Shared code goes to `packages/*` (needs a human, see CODEOWNERS).
+- `web` imports its own `src/contracts` and `packages/*`. Never `src/api`.
+- `src/api` imports its own `src/contracts` and `packages/*`. Never `web`.
+- `src/contracts` imports only `zod`.
+- `bin` and `lib` import `src/contracts` (types only) and `packages/cdk-constructs`.
+- A project never imports another project. Shared code goes in `packages/*`.
 - `packages/*` never import from `projects/*`.
+- No code imports `platform/infra`. Projects read its values through SSM.
 
-Next.js uses shared packages through **built `dist` output**. It does not use `transpilePackages`. Reason: each package then has one build path, and the Rush build cache works.
+Next.js uses shared packages through built `dist` output ([ADR 0003](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/adr/0003-shared-packages-built-to-dist.md)).
 
----
+The full rules are in [repo-overview.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/guides/repo-overview.md) and [projects/CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/projects/CLAUDE.md).
 
-## 2. Standards (TypeScript-first)
+## 2. Standards (TypeScript only)
 
 ### 2.1 TypeScript (`tooling/tsconfig`)
 
-- `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `verbatimModuleSyntax`, `noFallthroughCasesInSwitch`, `useUnknownInCatchVariables`.
-- ESM only. Use project references for type checks.
+- Shared presets: `base.json`, `library.json`, `node.json`, `web.json`.
+- Strict options: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `verbatimModuleSyntax`, `noFallthroughCasesInSwitch`, `useUnknownInCatchVariables`, `noImplicitReturns`, `noUnusedLocals`, `noUnusedParameters`.
+- ESM only. `module: NodeNext`. Relative imports use the `.js` extension.
+- CI runs `tooling/tsconfig/scripts/check-tsconfigs.mjs` (PR #44). Strict options stay in the shared presets.
 
 ### 2.2 ESLint flat config (`tooling/eslint-config`)
 
-- Base: `typescript-eslint` `strictTypeChecked` + `stylisticTypeChecked`.
-- Plugins:
-  - `eslint-plugin-boundaries`: the import rules in §1 (element types from the `projects/<name>/<kind>` path; cross-project imports are errors).
-  - `eslint-plugin-import-x`: no cycles, no extraneous deps.
-  - `eslint-plugin-unicorn`: subset.
-  - `eslint-plugin-sonarjs`: cognitive complexity ≤ 15.
-  - `eslint-plugin-security`.
-  - `@eslint-community/eslint-plugin-eslint-comments`: `require-description`, `no-unlimited-disable`.
-  - `eslint-plugin-vitest`: `no-focused-tests`, `no-disabled-tests`, `expect-expect`.
-  - `eslint-plugin-react`, `react-hooks`, `jsx-a11y`, `@next/eslint-plugin-next` (web only).
-  - `eslint-plugin-n` (api only).
-  - `eslint-plugin-awscdk` or custom rules (infra): no hard-coded account IDs, no `RemovalPolicy.DESTROY` on stateful resources outside `dev`.
-- Key rules: `no-explicit-any`, `ban-ts-comment` (no `@ts-ignore`; `@ts-expect-error` needs a description), `no-floating-promises`, `no-misused-promises`, `switch-exhaustiveness-check`, `no-console` (use logger), `max-lines` 400 per file, `max-lines-per-function` 80, `no-restricted-imports` (no `lodash` full import, no `moment`, no direct `process.env` outside `config.ts`).
-- `linterOptions.reportUnusedDisableDirectives: "error"`.
-- Inline disables: each disable needs a description. The disable count in CI was part of `check-gates`. Dropped: removed in PR #43.
-- Run with `--max-warnings 0`.
+- Base: `typescript-eslint` strict and stylistic type-checked rules. Run with `--max-warnings 0`.
+- Plugins: `boundaries`, `import-x`, `unicorn`, `sonarjs`, `security`, `no-unsanitized`, `promise`, `jsdoc`, `@eslint-community/eslint-comments` (each disable needs a description), `react`, `react-hooks`, `jsx-a11y`, `@next/eslint-plugin-next` (web), `n` (api), and `playwright` (e2e).
+- Local rules (`local/*`): `no-secret-in-log`, `todo-with-issue`, `zod-schema-naming`.
+- Key rules: `no-explicit-any`, `ban-ts-comment`, `no-floating-promises`, `no-console`, `max-lines`, `max-depth`, `max-params`, `import-x/no-cycle`, `import-x/no-default-export`, and a cognitive-complexity limit.
+- Prettier rules that conflict with ESLint are off (PR #47).
 
 ### 2.3 Format and commits
 
-- Prettier (autoinstaller). Rush runs `rush prettier` through lint-staged.
-- Conventional Commits through commitlint.
+- Prettier and ESLint run on staged files through lint-staged (`rush prettier`).
+- Conventional Commits through commitlint. Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `build`, `perf`, `revert`. The header has at most 100 characters.
+- Branch name: `<type>/<short-kebab>` ([git-workflow](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/git-workflow.md)).
 
-### 2.4 Coding conventions (`docs/standards/coding-conventions.md`, linked from CLAUDE.md)
+### 2.4 Coding conventions
 
-Rule: **each convention has a tool that enforces it.** A convention with no enforcer goes in REVIEW.md, so the AI reviewer checks it. Format of each entry in the doc: rule → good example → bad example → enforcer.
+The source is [coding-conventions.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/coding-conventions.md). Each rule names a tool that enforces it. A rule with no tool is in `REVIEW.md`, so the reviewer agent checks it. Main points:
 
-**A. Naming**
+- Zod contracts in `src/contracts` are the single source of the API shape. Input is validated at the boundary.
+- Domain functions return `Result` (`packages/result`, helper `fail`). Throw only for bugs.
+- Config is read only in `config.ts`.
+- Log only with `@vprprudhvi/shared-logger`. Each line carries trace ids. Never log secrets or personal data.
+- Put each new user-visible behavior behind a flag from `packages/flags`. No project imports `shared-flags` yet.
+- Each bug fix adds a test that fails before the fix. Each PR changes one thing.
 
-| Thing                      | Convention                                                                | Example                             | Enforcer                                               |
-| -------------------------- | ------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------ |
-| Variables, parameters      | camelCase                                                                 | `orderTotal`, `userId`              | `@typescript-eslint/naming-convention`                 |
-| Functions, methods         | camelCase, verb first                                                     | `getUser()`, `calculateTax()`       | naming-convention                                      |
-| Booleans                   | camelCase with `is/has/should/can` prefix                                 | `isActive`, `hasAccess`             | naming-convention (`types: ['boolean']`)               |
-| Types, interfaces, classes | PascalCase, no `I`/`T` prefix                                             | `UserProfile`, not `IUserProfile`   | naming-convention                                      |
-| React components           | PascalCase                                                                | `OrderSummary`                      | naming-convention + `react/jsx-pascal-case`            |
-| React hooks                | camelCase with `use` prefix                                               | `useOrderTotal`                     | `react-hooks/rules-of-hooks`                           |
-| Module-level constants     | UPPER_SNAKE_CASE (primitives only)                                        | `MAX_RETRY_COUNT`                   | naming-convention                                      |
-| Zod schemas                | PascalCase + `Schema`; inferred type has the same name without `Schema`   | `CreateOrderSchema` → `CreateOrder` | custom lint rule in `tooling/eslint-config`            |
-| Generic type params        | PascalCase, descriptive, `T` prefix allowed                               | `TItem`, `TResponse`                | naming-convention                                      |
-| Files and folders          | kebab-case                                                                | `order-summary.tsx`, `get-user.ts`  | `unicorn/filename-case`                                |
-| Test files                 | `<file>.test.ts(x)` next to the source; e2e in `e2e/*.spec.ts`            | `get-user.test.ts`                  | vitest `include` glob               |
-| Env vars                   | UPPER_SNAKE_CASE, prefixed per project                                    | `SAMPLE_API_DB_URL`                 | Zod env schema in `config.ts`                          |
-| API paths                  | kebab-case, plural nouns, versioned                                       | `/v1/order-items/:orderItemId`      | custom lint rule on route registration + contract test |
-| JSON fields in API         | camelCase                                                                 | `{ "createdAt": ... }`              | Zod schemas in `contracts`                             |
-| CDK construct IDs          | PascalCase                                                                | `new Bucket(this, 'AssetsBucket')`  | custom lint rule (infra)                               |
-| AWS resource names         | do not set; let CDK generate                                              | —                                   | cdk-nag + custom rule                                  |
-| Branches                   | `<type>/<short-kebab>`                                                    | `feat/order-export`                 | `commit-msg`/CI branch-name check                      |
-| Abbreviations              | Write full words. Allowed list: `id`, `url`, `api`, `db`, `env`, `config` | `userId`, not `uid`                 | `unicorn/prevent-abbreviations` with allowlist         |
-
-**B. Types and language**
-
-- Use `type`, not `interface` (one way). Enforcer: `consistent-type-definitions: type`.
-- No TS `enum`. Use `as const` objects + union types. Enforcer: `no-restricted-syntax` on `TSEnumDeclaration`.
-- No `any`. Use `unknown` and narrow. No non-null `!`. Enforcer: `no-explicit-any`, `no-non-null-assertion`.
-- No type casts with `as` except `as const`. Enforcer: `consistent-type-assertions: never` (allow `as const`).
-- Explicit return types on exported functions. Enforcer: `explicit-module-boundary-types`.
-- `import type` for type-only imports. Enforcer: `consistent-type-imports`.
-- Named exports only. No default exports, except where Next.js requires them (`page.tsx`, `layout.tsx`, `route.ts`, config files). Enforcer: `import-x/no-default-export` with overrides.
-- No barrel files (`index.ts` that re-exports) inside a project; one `index.ts` only at the package root. Enforcer: custom rule / `no-restricted-imports`.
-- Import order: node built-ins → external → `@shared/*` → own project → relative. Enforcer: `import-x/order`.
-- `const` by default. No `let` unless reassigned. No `var`. Enforcer: `prefer-const`, `no-var`.
-- `async/await`, not `.then()` chains. Enforcer: `promise/prefer-await-to-then`.
-- Immutable data: `readonly` on props and arrays in exported types. Enforcer: `prefer-readonly-parameter-types` (off for React props types; warn level in review).
-- Use `===` only. Enforcer: `eqeqeq`.
-- No magic numbers outside tests. Enforcer: `no-magic-numbers` (ignore 0, 1, -1).
-- Max 3 function parameters; use an options object above that. Enforcer: `max-params: 3`.
-- Max nesting depth 3. Use early returns. Enforcer: `max-depth`, `no-else-return`.
-
-**C. Errors and logging**
-
-- Domain functions return `Result<T, E>` (small helper in `packages/result`). Throw only for bugs (invariants). Enforcer: REVIEW.md + `no-throw-literal`.
-- Error classes extend `AppError` with a `code` string in UPPER_SNAKE_CASE. Enforcer: custom rule.
-- API errors use one envelope: `{ error: { code, message, requestId } }`. Enforcer: contract schema + Fastify error handler test.
-- Log with `@shared/logger` only. Structured fields, no string concatenation. Never log secrets or PII fields (redact list in logger). Enforcer: `no-console`, Opengrep custom rule.
-
-**D. Folder layout per kind**
-
-- `api/src/`: `routes/<resource>/` (handler + schema wiring), `domain/` (pure logic, no Fastify), `adapters/` (DB, HTTP clients), `config.ts`, `server.ts`. `domain` cannot import `adapters` or `fastify`. Enforcer: boundaries rule.
-- `web/src/`: `app/` (Next.js routes), `components/`, `features/<feature>/`, `lib/` (api client from `contracts`). Server Components by default; `"use client"` only in leaf components. Enforcer: boundaries + REVIEW.md.
-- `contracts/src/`: one file per resource. Only Zod + types. No runtime logic. Enforcer: boundaries + dependency-cruiser.
-- `infra/src/`: `stacks/`, `constructs/` (project-only), `config/<env>.ts`. Enforcer: boundaries.
-
-**E. Comments and docs**
-
-- Comments say _why_, not _what_. TSDoc on each exported function, type, and construct. Enforcer: `jsdoc/require-jsdoc` for exports.
-- `TODO` needs an issue link: `TODO(#123): ...`. Enforcer: `no-warning-comments` + custom regex rule.
-- No commented-out code. Enforcer: `sonarjs/no-commented-code`.
-
-**F. Size and change rules**
-
-- Validate all input at boundaries with Zod from the project's own `contracts`. API routes use `fastify-type-provider-zod`. Web uses the same schemas to parse responses.
-- Read config once in `config.ts` through a Zod-parsed env. Do not read `process.env` elsewhere.
-- Put each new user-visible behavior behind a flag from `packages/flags`.
-- Each bug fix adds a test that fails before the fix.
-- Each PR changes one thing. Soft limit: 400 changed lines. The PR size check in CI was part of `check-gates`. Dropped: removed in PR #43.
-
-Changes to the conventions doc need a CODEOWNERS approval (a human reviews them).
+A change to the conventions doc needs the owner's review (CODEOWNERS).
 
 ### 2.5 Tests
 
-- Vitest for all TS projects. Coverage thresholds in `tooling/vitest-config`: lines 80, branches 75. The 90% diff-coverage check is dropped (issue #19, closed as not planned in PR #43).
-- API: `fastify.inject()` integration tests. Contract tests check that routes match the project's `contracts`.
-- Web: Testing Library for components. Playwright for e2e and screenshot checks. `axe` checks in Playwright.
-- Infra: CDK assertions (`Template.fromStack`), snapshot tests, and `cdk-nag` (AwsSolutions pack). Unresolved nag errors fail synth.
-- Mutation testing (Stryker) on each `contracts` and api domain code. Nightly only, not on each PR.
-- A test-deletion check (CI fails if a PR removes a test file or case without a `test-removal` label). Dropped: it was part of `check-gates`, removed in PR #43. Reviewers check test removals by hand (testing standard, section 4).
+- Vitest for all TypeScript code. Unit tests sit in `test/` at the package root and mirror the source path. Playwright specs sit in `web/e2e/`.
+- Coverage thresholds in `tooling/vitest-config`: lines 80, branches 75, functions 80, statements 80. CI also checks that tests run at least 80% of the changed lines of each project (`diff-coverage.js`, PR #55).
+- API: `fastify.inject()` tests and contract tests. Each route has a Bruno request with docs and assertions.
+- Web: Testing Library for components. Each page has a Playwright spec with `page.goto` and an axe check. Playwright runs Chromium and keeps the trace on failure.
+- Infra: CDK assertions (`Template.fromStack`) and cdk-nag (AwsSolutions pack). A nag error fails the test.
+- Never skip, delete, or weaken a test, a lint rule, or a threshold (root `CLAUDE.md` rule 2).
+
+Source: [testing.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/testing.md).
 
 ---
 
 ## 2A. Git hooks (`common/git-hooks/`)
 
-Rush copies these files to `.git/hooks` on `rush install`. Each hook calls a Rush command, so the same logic runs in CI. Tools come from autoinstallers (no global installs).
+Rush copies the hooks to `.git/hooks` on `rush install`. Tools come from autoinstallers.
 
-| Hook                           | Runs                                                                                                                                                                                                                                                            | Blocks when    |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `pre-commit`                   | `gitleaks` scan of staged files, then `lint-staged`: Prettier and ESLint on staged files. (The gate-file check, large-file check, and merge-marker check were dropped in PR #43.) | Any step fails |
-| `prepare-commit-msg`           | Add the branch ticket id to the message, if present                                                                                                                                                                                                             | Never blocks   |
-| `commit-msg`                   | `commitlint` (Conventional Commits) | Bad format     |
-| `pre-push`                     | `rush audit`, only when `common/config/rush/pnpm-lock.yaml` changed since the merge base with `origin/main`. (The old checks were dropped in PR #43: change verify, build, test, typecheck, license check, Opengrep, Checkov.) | The audit fails |
-| `post-checkout` / `post-merge` | If the lockfile changed: print "run `rush install`"                                                                                                                                                                                                             | Never blocks   |
+| Hook                           | Runs                                                                                                                              | Blocks when     |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `pre-commit`                   | gitleaks on staged files, then lint-staged: Prettier and ESLint, and actionlint, zizmor, and pinact on staged workflow files      | Any step fails  |
+| `prepare-commit-msg`           | Adds the branch ticket id to the message, if present                                                                              | Never blocks    |
+| `commit-msg`                   | commitlint                                                                                                                        | Bad format      |
+| `pre-push`                     | `rush audit`, only when `common/config/rush/pnpm-lock.yaml` changed since the merge base with `origin/main`                       | The audit fails |
+| `post-checkout` / `post-merge` | If the lockfile changed: print "run `rush install`"                                                                               | Never blocks    |
 
-Notes:
-
-- Git hooks install only on `rush install`. `docs/onboarding.md` says this.
-- `--no-verify` skips git hooks. CLAUDE.md rule 4 forbids it. No Claude hook blocks it now (`guard-bash.sh` was removed in PR #43). CI runs `rush check`, build, lint, test, and audit on each PR.
+`--no-verify` skips git hooks. Root `CLAUDE.md` rule 4 forbids it, and `.claude/settings.json` denies it.
 
 ---
 
-## 2B. Security checks: SAST, secrets, licenses, dependency audit
+## 2B. Security checks
 
-**Status after PR #43.** The table below is the original plan. What runs now: `gitleaks` at pre-commit, and `rush audit` at pre-push and in CI when the pnpm lockfile changes. `rush license-check` runs by hand. The Opengrep rules are in `tooling/opengrep`, but no hook or workflow runs them. The other controls were never built: `.github/workflows` has only `ci.yml` (no `sast.yml`, `deps.yml`, or `infra.yml`). The agent-edit column of the plan (Claude hooks) is dropped. Gate strategy: to be rethought (owner, 2026-11-04).
+The source is [security.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/security.md). Rule: use only open-source tools that run locally and in CI with no paid license.
 
-Rule: **use only open-source tools that run locally and in CI with no paid license.** Each tool runs the same command in the git hook and in CI (one script in `scripts/security/`, called from both).
+| Control                | Tool                                                                                        | Git hook                    | CI                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------- | --------------------------- | ------------------------------------------ |
+| Secret scan            | gitleaks (`.gitleaks.toml`), pinned by `scripts/security/install-tools.mjs`                  | pre-commit                  | `secrets.yml` (required check `gitleaks`)  |
+| Secret scan, GitHub    | Secret scanning and push protection (repo settings)                                         | No                          | GitHub                                     |
+| SAST                   | CodeQL default setup (repo settings). ESLint security rules and `local/no-secret-in-log`      | pre-commit (ESLint)         | GitHub code scanning, `rush lint`          |
+| IaC scan               | cdk-nag in the infra unit tests                                                             | No                          | `rush test`                                |
+| Dependency audit       | audit-ci (`audit-ci.jsonc`). Pass A: runtime, high. Pass B: all, critical.                   | pre-push, on lockfile change | `ci.yml` job `plan`, on lockfile change   |
+| License check          | license-checker with `tooling/license-allowlist.json`                                       | No (`rush license-check`)   | No                                         |
+| Workflow supply chain  | pinact (actions pinned by SHA), zizmor, actionlint                                          | pre-commit (staged files)   | `ci.yml` job `workflow-lint`               |
+| Unused code and deps   | Knip (`knip.jsonc`)                                                                         | No                          | `ci.yml` job `knip`                        |
+| Install scripts        | `onlyBuiltDependencies` allowlist. No release-age rule (owner, 2026-10-25).                 | No                          | `rush install`                             |
 
-Each control runs where it is possible: **commit/push time** (git hook) and **PR time** (CI, required check). The agent-edit layer (Claude hooks) was dropped in PR #43. CI is the real gate.
+Dependencies: add with `rush add -p <pkg>`. No human approval is needed when `rush audit` passes. If the audit fails, stop and ask the owner. The repo is public. Dependabot security updates are on.
 
-| Control | Open-source tool (license) | Git hook | CI (required) | Nightly |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------- | ------------------- |
-| Secret scan | **gitleaks** (MIT), custom rules: AWS keys, JWT, private keys, `.env` values | pre-commit (`gitleaks protect --staged`) | `sast.yml`: scan PR commit range | full git history |
-| Verified-secret scan | **TruffleHog** OSS (AGPL, used as a CLI only) `--only-verified` | — | `sast.yml` | full git history |
-| SAST (rules + taint) | **Opengrep** (LGPL-2.1, open fork of Semgrep CE). Rulesets vendored into `tooling/opengrep/` (TS, Node, React, Next.js, Express/Fastify, JWT, SSRF, path traversal) + our custom rules | pre-push (changed files) | `sast.yml`, SARIF to PR annotations; any `ERROR` finding fails | full repo |
-| SAST (lint) | `eslint-plugin-security`, `eslint-plugin-no-unsanitized` (MPL-2.0), `eslint-plugin-xss` | pre-commit | lint job | — |
-| SAST (Node specific) | **njsscan** (LGPL-3.0) | — | `sast.yml` | — |
-| AI security review | `anthropics/claude-code-security-review` action (MIT), `/security-review` | — | `claude-review.yml`; open findings block merge | — |
-| IaC scan | **cdk-nag** (Apache-2.0) at synth (AwsSolutions pack); **Checkov** (Apache-2.0) on `cdk.out` templates; **cfn-lint** (MIT-0) | pre-push (infra changed) | `infra.yml` | — |
-| Dependency audit | **audit-ci** (Apache-2.0) with `--pnpm`, `high: true`, allowlist in `audit-ci.jsonc` (each entry has a reason + expiry date) | pre-push | `deps.yml` | report + open issue |
-| Dependency audit (2nd source) | **OSV-Scanner** (Apache-2.0) on `common/config/rush/pnpm-lock.yaml` | — | `deps.yml` | yes |
-| License check | **license-checker-rseidelsohn** (BSD-3) with allowlist (MIT, Apache-2.0, BSD-2/3, ISC, 0BSD, MPL-2.0 for tools only); deny GPL/AGPL/SSPL/unknown in runtime deps | pre-push | `deps.yml` | — |
-| New dependency control | `rush add` only; `strictPeerDependencies`; Rush `ensureConsistentVersions`; a lockfile change is high risk; `scripts/security/new-deps.ts` lists new deps in a PR comment (name, license, weekly downloads, age, maintainers) | — | `rush check` + CODEOWNERS on lockfile → new deps need a human | — |
-| Malicious / typo-squat packages | `pnpm` `minimumReleaseAge` (block versions < 3 days old) + `onlyBuiltDependencies` allowlist (no unknown install scripts) | — | `rush install` fails | — |
-| Supply chain (CI) | Actions pinned by SHA, checked by **pinact** (MIT); **zizmor** (MIT) audits workflow files; **OpenSSF Scorecard** (Apache-2.0) | — | `sast.yml` (zizmor, pinact) | Scorecard weekly |
-| SBOM | **cdxgen** / `@cyclonedx/cyclonedx-npm` (Apache-2.0) per deployable | — | `release.yml` artifact | — |
-| Container scan (if Fargate) | **Trivy** (Apache-2.0) image + filesystem | — | `release.yml` | yes |
-
-GitHub-only features (CodeQL on private repos, secret-scanning push protection, dependency-review action) need GitHub Advanced Security on private repos. Plan: do not depend on them. If the repo is public or has GHAS, turn them on as an extra layer in `gh-setup.sh`.
-
-Allowlists and rule files (`.gitleaks.toml`, `tooling/opengrep/**`, `audit-ci.jsonc`, `tooling/license-allowlist.json`, `.checkov.yaml`) need a human review. They were gate files before PR #43.
-
-False positives: a human reviews each allowlist entry and gives a reason.
+Allowlists and rule files (`.gitleaks.toml`, `.github/zizmor.yml`, `audit-ci.jsonc`, `tooling/license-allowlist.json`, `tooling/eslint-config/**`) need the owner's review. An agent does not add an allowlist entry.
 
 ---
 
-## 3. Claude Code hooks (`.claude/settings.json`) (dropped)
+## 3. Claude Code settings (`.claude/settings.json`)
 
-**Dropped (removed in PR #43).** The plan had hooks for SessionStart, PreToolUse (`protect-gates.sh`, `block-secrets.sh`, `guard-bash.sh`, `require-verify.sh`), PostToolUse (`post-edit.sh`, `typecheck-project.sh`, `post-bash.sh`), Stop and SubagentStop (`stop-gate.sh`), and UserPromptSubmit (`prompt-context.sh`). PR #43 removed all of them and `.claude/settings.pending.json`. Gate strategy: to be rethought (owner, 2026-11-04).
-
-`.claude/settings.json` keeps permission rules only: allow the Rush wrapper and read-only git commands, and deny reads of `.env*`, `~/.aws/**`, and `~/.ssh/**`.
-
-### 3.1 Stop hook: the agent cannot stop while something is broken (dropped)
-
-**Dropped (removed in PR #43).** The Stop hook, the anti-skip scan, and `.claude/state/last-verify.json` are gone. The agent now runs `rush verify` by hand and shows the output (CLAUDE.md rule 1). Local checks can be skipped, so CI still runs build, lint, test, and audit on each PR.
+- Allow: the Rush wrapper (`node common/scripts/install-run-rush.js`), `git status`, `git diff`, `git log`, `git show`, and `gh pr view`.
+- Deny: hook skip (`--no-verify`, `git commit -n`), force push, `cdk destroy`, `npm`, `pnpm`, and `yarn` installs, and reads of `.env*`, `~/.aws/**`, and `~/.ssh/**`.
+- One PostToolUse hook for `Edit`, `Write`, and `MultiEdit`: `tooling/eslint-config/scripts/lint-on-edit.mjs`. It runs ESLint and tsc for the project of the edited file. It reports findings and never blocks.
+- Deploy rule: root `CLAUDE.md` rule 4. An agent can run `cdk deploy` for a project stack to test a change. Never deploy `platform/infra`. A human deploys it.
+- The agent shows real `rush verify` output before it says "done" (rule 1). No hook enforces this.
 
 ---
 
@@ -282,232 +179,176 @@ False positives: a human reviews each allowlist entry and gives a reason.
 
 ### 4.1 Skills (`.claude/skills/<name>/SKILL.md`)
 
-| Skill                | Purpose                                                                                                                                                                                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `implement-feature`  | The main flow: read CLAUDE.md + area REVIEW.md → write the plan → write a failing test → write code → run `verify` → run `pre-pr` → open the PR.                                                                                                  |
-| `verify`             | Run build, lint, types, tests for impacted projects. Show the real output. Do not say "done" without the output.                                                                                                                                  |
-| `e2e-verify`         | Start the api + web. Run Playwright. Take screenshots. For api: curl the changed routes. For infra: `cdk synth` + `cdk diff` against the dev stack (read-only).                                                                                   |
-| `pre-pr`             | Run `bug-hunt`, then `/simplify`, then `/code-review`, then `/security-review`. Fix findings. Cap at 3 rounds. After round 3, stop and ask the human about the approach.                                                                          |
-| `bug-hunt`           | Spawn the `fresh-reviewer` agent on the diff. Look for the root cause on bug fixes. Flag the bug class, not one line.                                                                                                                             |
-| `pr-description`     | Write the PR body: Summary, Testing (commands + output), Risk tier + reason, How to revert, Flag name.                                                                                                                                            |
-| `new-project`        | Scaffold `projects/<name>/` with `contracts` + chosen parts (`web`, `api`, or both) + `infra`. Adds Rush entries, tags, tsconfig, eslint, vitest, `rush-project.json`, area `REVIEW.md`.  |
-| `add-project-part`   | Add `web` or `api` to an existing project.                                                                                                                                                                                                        |
-| `new-shared-package` | Scaffold a `packages/*` package.                                                                                                                                                                                                                  |
-| `new-api-route`      | Schema in the project's `contracts` → route → inject test → contract test.                                                                                                                                                                        |
-| `new-web-page`       | Page → component tests → Playwright test → a11y check.                                                                                                                                                                                            |
-| `new-cdk-construct`  | Construct → assertion tests → cdk-nag clean → snapshot.                                                                                                                                                                                           |
-| `explain-area`       | Write an explainer for one slice of code (article: shared context).                                                                                                                                                                               |
-| `incident-to-eval`   | Turn a revert or incident into a case in `evals/reviewer/`.                                                                                                                                                                                       |
+| Skill                   | Purpose                                                                                                                  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `implement-feature`     | The main flow: read CLAUDE.md and REVIEW.md, plan, write a failing test, write code, run `verify`, run `pre-pr`, open the PR |
+| `verify`                | Run build, lint, typecheck, test, and e2e for changed projects. Run `cdk synth` for changed infra. Show the real output   |
+| `e2e-verify`            | Run `rush e2e`, run the Bruno collections, check Playwright traces, run `cdk synth` and a read-only `cdk diff` for infra  |
+| `pre-pr`                | Up to 3 review rounds before a PR: `bug-hunt`, then the built-in simplify, code-review, and security-review. Then stop    |
+| `bug-hunt`              | Spawn the `fresh-reviewer` agent on the diff. Find the root cause and the bug class                                       |
+| `pr-description`        | Write the PR body: Summary, Linked issue, Testing, Risk tier, How to revert, Feature flag                                 |
+| `scaffold`              | Make a shared package, a bare project, or add a part (`rush new`, `rush add-part`)                                        |
+| `new-api-route`         | Zod schema, pure domain function, Fastify route, inject tests, Bruno request                                              |
+| `new-web-page`          | Next.js page, component tests, Playwright spec with axe                                                                   |
+| `new-cdk-construct`     | Construct, assertion tests, cdk-nag clean                                                                                 |
+| `use-platform-resource` | Read a platform value from SSM. Ask for a new platform resource                                                           |
+| `api-docs`              | Read, search, and extend the Bruno collection                                                                             |
+| `explain-area`          | Write an explainer for one slice of code in `docs/explainers/`                                                            |
+| `incident-to-eval`      | Turn a revert or incident into a case in `evals/reviewer/`                                                                |
 
 ### 4.2 Agents (`.claude/agents/`)
 
-- `fresh-reviewer`: read-only. Gets only the diff, CLAUDE.md, REVIEW.md. Must give file + line evidence. Output starts with a count.
-- `security-reviewer`: read-only. Auth, input validation, secrets, IAM in CDK.
-- `infra-reviewer`: read-only. IAM least privilege, stateful resources, cost, `cdk diff` replacements.
+All three agents are read-only and run locally. They never deploy.
+
+- `fresh-reviewer`: gets only the diff, CLAUDE.md, and REVIEW.md. It gives file and line evidence.
+- `security-reviewer`: auth, input validation, secrets, and IAM in CDK.
+- `infra-reviewer`: IAM least privilege, stateful resources, cost, and `cdk diff` replacements.
 
 ---
 
 ## 5. CI (GitHub Actions)
 
-Pin all actions by SHA. Set `permissions:` to least privilege on each workflow. Use OIDC for AWS (no long-lived keys).
+Actions are pinned by SHA. Each workflow sets least-privilege `permissions:`. The workflows are in `.github/workflows`:
 
-### `ci.yml` (on `pull_request`)
+- `ci.yml`: pull requests only, any target branch. The diff is the PR head against the merge base with the target.
+  - Job `plan`: `rush check`, the tsconfig check, `rush audit` when the pnpm lockfile changed, and the list of impacted projects.
+  - Job `project`: one job for each impacted project. It builds with `--to`, then runs lint, typecheck, test, the coverage check on changed lines, and e2e, each with `--only`. It sets up through the `repo-setup` action.
+  - Job `knip`: Knip on the whole repo.
+  - Job `workflow-lint`: actionlint, zizmor, and pinact.
+  - Job `ci-result`: the required check. It passes only when the other jobs pass.
+- `secrets.yml`: gitleaks over the PR commits. The required check is `gitleaks`.
+- `warm-cache.yml`: on push to `main` and by hand. It saves the build caches.
 
-**Status after PR #43.** `ci.yml` is the only workflow in `.github/workflows`. It runs on pull requests only, for any target branch. The diff is the PR head against the merge base with the target branch. Steps:
-
-1. `rush install` (frozen lockfile), `rush check` (consistent versions).
-2. `rush build --from <base>`.
-3. `rush lint` and `rush test --impacted-by <base>`.
-4. `rush audit`, only when `pnpm-lock.yaml` changed.
-
-The plan listed more steps: `rush change --verify`, typecheck, diff coverage, a macOS matrix, Playwright e2e, a gate-integrity job, and a `dependency-cruiser` check. They are not in CI now. `rush verify` and `rush e2e` are manual. Gate strategy: to be rethought (owner, 2026-11-04).
-
-### Security workflows (not built; detail in §2B)
-
-- `sast.yml` – Opengrep, njsscan, gitleaks, TruffleHog (PR range), zizmor, pinact. Not built.
-- `deps.yml` – audit-ci, OSV-Scanner, license check, new-deps report. Not built. `rush audit` in `ci.yml` covers part of it.
-- `infra.yml` – per impacted project: `cdk synth` + cdk-nag + Checkov + `cdk diff` posted as a PR comment (OIDC read-only role). Not built.
-- `scorecard.yml` – weekly OpenSSF Scorecard + SHA-pin check. Not built.
-
-### `claude-review.yml` (not built)
-
-- Claude Code GitHub Action with `/code-review` behavior. Reads CLAUDE.md + REVIEW.md. Posts inline findings tagged **Important / Nit / Pre-existing**. Re-review is diff-only after round 2. No repeated findings.
-- `anthropics/claude-code-security-review` action.
-- Open review threads block merge (ruleset: "require conversation resolution").
-
-### `risk-classify.yml` (not built)
-
-- `scripts/classify-risk.ts` (dropped: the risk classifier was removed in PR #43. TODO(owner): decide how the risk label gets set.): path rules + a Claude classifier. Sets label `risk:low|medium|high`. Low = docs, copy, tests only, additive behind a flag. High = auth, billing, `projects/*/infra/**`, `packages/cdk-constructs/**`, `packages/*` (shared blast radius), new dependencies, `.github/**`.
-- A required status check reads the label and checks approvals: low = 0, medium = 1, high = 2 humans. Bot approvals do not count. The person who prompted the agent counts as a required reviewer.
-
-### Other workflows (not built)
-
-- `nightly.yml`: Stryker mutation tests, nightly review agent over old code, reviewer eval run on `evals/reviewer/`, `rush-pnpm outdated` + audit report (Renovate's Rush support is partial; verify before use, else use this job).
-- `release.yml`: deploy `dev` on merge → `staging` → `prod` with GitHub Environment approval. CDK deploy through OIDC role.
-- `rollback.yml`: one-step: re-deploy the last good build, or turn off a flag.
+CI does not run `cdk synth`. cdk-nag runs inside the infra unit tests. The `verify` skill runs `cdk synth` for infra changes.
 
 ---
 
-## 6. Protect the gates (dropped)
+## 6. Review paths
 
-**Dropped (removed in PR #43).** The gate-file list, the `protect-gates.sh` hook, the `settings.json` deny rules for gate files, and the `check-gates` job that marked a PR `risk:high` are removed. Agents can edit any file. Gate strategy: to be rethought (owner, 2026-11-04).
+CODEOWNERS (single owner, `@vpr1995`) marks the paths for the owner's review. High-risk paths: `platform/**`, `packages/**`, `tooling/**`, and `.github/**`. Medium-risk paths: `projects/*/bin/**` and `projects/*/lib/**`. See [risk-tiers.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/risk-tiers.md).
 
-What stays:
+The agent sets one label on each PR: `risk:low`, `risk:medium`, or `risk:high` (the highest tier that matches a changed path). The label is for the reviewer. Nothing reads it.
 
-1. CODEOWNERS and human review: `platform/**`, `packages/**`, `tooling/**`, and `.github/**` are high risk.
-2. ESLint: no `any`, no `ts-ignore`, no focused or skipped tests, and each disable needs a description.
-3. Ruleset: no bypass for admins on `main`.
+Other controls:
+
+1. ESLint: no `any`, no `ts-ignore`, no focused or skipped tests, and each disable needs a description.
+2. The ruleset has no bypass actors.
 
 ---
 
-## 7. GitHub settings (not in files; scripted in `scripts/gh-setup.sh` with `gh api`)
+## 7. GitHub settings (the owner applied them by hand)
 
-- Ruleset on `main`: PR needed, required check (`ci`; the other §5 jobs are not built), require conversation resolution, dismiss stale approvals on push, require approval of the most recent push, linear history, no force push, no deletion, signed commits.
-- Merge queue on `main` (CI runs on `merge_group`). `ci.yml` has no `merge_group` trigger now (PR #43). TODO(owner): decide on the merge queue.
-- Environments: `dev`, `staging`, `prod` with required reviewers on `prod`.
-- AWS OIDC IAM roles (read-only for diff, deploy role per env) – created by a bootstrap CDK stack, run once by a human.
-- Secret scanning + push protection, CodeQL, dependency review: on only if the repo is public or has GHAS (extra layer, not required).
+The `main` ruleset:
+
+- A pull request is required. Required checks: `ci-result` and `gitleaks`. The branch must be up to date.
+- Deletion and force push are blocked.
+- No required approvals, no code-owner rule, no thread-resolution rule, no linear-history rule, no merge queue. Merge, squash, and rebase are allowed. No bypass actors.
+- There is no bot account. Agent PRs use the owner's GitHub user. The owner reviews and merges each PR. GitHub does not enforce this.
+
+Repo settings: public repo, CodeQL default setup, secret scanning, push protection, and Dependabot security updates. Labels: `risk:low`, `risk:medium`, `risk:high`, `agent:ready`, `agent:in-progress`, `needs-human`, `blocked`.
 
 ---
 
 ## 8. Docs (STE100 style)
 
-- `CLAUDE.md` (short, ≤ 100 lines): stack, commands (`rush install`, `rush build`, `rush test`, `rush lint`), rules, non-goals, links to `docs/standards/*`. "Show output. Do not say done without output."
-- `REVIEW.md` (root) + per-project `projects/<name>/REVIEW.md` + per-kind templates for web, api, infra: what failure looks like here, paths to skip, cap nits at 3, need file + line evidence, summary starts with a count.
-- `.github/pull_request_template.md`: Summary, Testing, Risk, How to revert, Flag.
-- `docs/adr/0001-*.md`: record the choices (Rush, dist builds, boundaries, flags).
-- `docs/runbooks/rollback.md`, `docs/onboarding.md` (says: git hooks install only on `rush install`).
+- Root `CLAUDE.md` (about 70 lines): rules, a routing table, and commands. Nested `CLAUDE.md` files for `projects/`, `platform/`, `packages/`, `tooling/`, `docs/`, and `.github/`. Each has an `AGENTS.md` symlink.
+- `REVIEW.md` (root), `projects/<name>/REVIEW.md`, `platform/REVIEW.md`, and templates in `docs/templates/` for api, web, and infra.
+- `docs/standards/` (rules), `docs/guides/` (how to work in one part), `docs/adr/` (decisions: 0001 to 0006 and 0008 to 0011), `docs/runbooks/rollback.md`, and `docs/onboarding.md`.
+- `.github/pull_request_template.md` and the issue form `.github/ISSUE_TEMPLATE/ticket.yml`.
+- Plan, status, and ticket rules live in this wiki, not in `docs/`.
 
 ---
 
-## 9. Article → artifact map (the outcome)
+## 9. Article to artifact map
 
-| Article practice                                        | Artifact                                                                                                                         | Where                     |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| Agent runs tests/build/lint before PR                   | `verify` skill (the Stop hook was dropped in PR #43)                                                                                                        | repo                      |
-| Fresh-context diff review                               | `fresh-reviewer` agent, `bug-hunt` skill                                                                                         | repo                      |
-| Bug-hunt / simplify / e2e skills                        | `pre-pr`, `/simplify`, `e2e-verify`                                                                                              | repo                      |
-| Hooks run formatters + linters                          | pre-commit `lint-staged` (the PostToolUse hooks were dropped in PR #43)                                                                                                                | repo                      |
-| CLAUDE.md + REVIEW.md                                   | root + per-area files                                                                                                            | repo                      |
-| Fix recurring flags at the source                       | `incident-to-eval` skill, lint rules                                                                                             | repo                      |
-| Required CI (lint, types, tests, build, multi-platform) | `ci.yml`                                                                                                                         | repo                      |
-| AI review on each PR, severity tags                     | `claude-review.yml`                                                                                                              | repo                      |
-| Security review that blocks                             | security action + conversation resolution                                                                                        | repo + GitHub setting     |
-| SAST, secrets, licenses, dep audit (beyond article)     | §2B (partly built, see the status note there): Opengrep, njsscan, gitleaks, TruffleHog, audit-ci, OSV-Scanner, license-checker, Checkov, cdk-nag, zizmor (all open source) | repo                      |
-| Hooks run checks before commit/push                     | git hooks §2A                                                                                                                    | repo                      |
-| PR template (testing, revert)                           | `pull_request_template.md`, `pr-description`                                                                                     | repo                      |
-| Risk tiers set by the change                            | `docs/standards/risk-tiers.md` (the `classify-risk` script and `risk-classify.yml` were dropped in PR #43)                                                                                          | repo                      |
-| Always-human paths (CI, auth, infra)                    | CODEOWNERS (the gate protection was dropped in PR #43)                                                                                                     | repo + GitHub setting     |
-| Bot approval does not count; re-approve on new commits  | ruleset                                                                                                                          | GitHub setting (scripted) |
-| Merge queue                                             | ruleset + `merge_group` trigger                                                                                                  | GitHub setting (scripted) |
-| Feature flags                                           | `packages/flags` (env/JSON-backed; swap for a vendor later)                                                                      | repo                      |
-| Staged release                                          | `release.yml` dev → staging → prod                                                                                               | repo + GitHub envs        |
-| Fast rollback                                           | `rollback.yml`, flag kill switch, runbook                                                                                        | repo                      |
-| Round cap, diff-only re-review                          | `pre-pr` skill, review workflow prompt                                                                                           | repo                      |
-| Incidents become evals; nightly review                  | `evals/reviewer/`, `nightly.yml`                                                                                                 | repo                      |
-| Trusted-author list                                     | CODEOWNERS teams + classifier input                                                                                              | repo (needs GitHub teams) |
-| **Stubbed / out of scope**                              | Real `latest`/`stable` channels, incident dashboards, circuit breakers on revert rate, metrics on human time                     | later                     |
+| Article practice                                       | Artifact                                                                                       |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| Agent runs tests, build, and lint before the PR        | `verify` skill, `rush verify`                                                                  |
+| Fresh-context diff review                              | `fresh-reviewer` agent, `bug-hunt` skill (local)                                               |
+| Bug-hunt, simplify, and e2e skills                     | `pre-pr`, `e2e-verify`                                                                         |
+| Hooks run linters while the agent edits                | `lint-on-edit.mjs` PostToolUse hook                                                            |
+| CLAUDE.md and REVIEW.md                                | Root and per-area files                                                                        |
+| Fix recurring flags at the source                      | `incident-to-eval` skill, lint rules                                                           |
+| Required CI                                            | `ci.yml` (`ci-result`), `secrets.yml` (`gitleaks`)                                             |
+| Security review                                        | `security-reviewer` agent and `/security-review` (local), CodeQL                               |
+| SAST, secrets, licenses, dependency audit              | Section 2B                                                                                     |
+| Checks before commit and push                          | Git hooks, section 2A                                                                          |
+| PR template (testing, revert)                          | `pull_request_template.md`, `pr-description` skill                                             |
+| Risk tiers                                             | `risk-tiers.md`, the `risk:*` label that the agent sets                                        |
+| Always-human paths                                     | CODEOWNERS                                                                                     |
+| Feature flags                                          | `packages/flags` (env and JSON providers)                                                      |
+| Fast rollback                                          | Revert PR ([rollback runbook](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/runbooks/rollback.md), step C) |
+| Round cap                                              | `pre-pr` skill (3 rounds), root `CLAUDE.md` rule 12                                            |
+| Incidents become evals                                 | `evals/reviewer/`                                                                              |
 
 ---
 
-## 10. Phases (each ends green, with a commit on a new branch from `main`)
+## 10. Build waves
 
-1. **Bootstrap**: create `main`, `rush init`, pin Node + pnpm + Rush in `rush.json`, `.nvmrc`, autoinstallers (lint-staged, commitlint, prettier, gitleaks wrapper, license-checker), git hooks (§2A), Prettier, commitlint.
-2. **Tooling**: `tooling/tsconfig`, `tooling/eslint-config`, `tooling/vitest-config`, `tooling/opengrep`, `audit-ci.jsonc`, license allowlist, `.gitleaks.toml`, `dependency-cruiser`.
-3. **Shared packages**: `logger` → `flags`.
-4. **Sample projects**: `projects/sample-fullstack/{contracts,api,web}` (health + one route + one page that calls it) and `projects/sample-api-only/{contracts,api}`.
-5. **Tests**: unit, inject, Playwright, coverage thresholds.
-6. **Infra**: `packages/cdk-constructs` + `projects/*/infra` (api on Lambda or ECS Fargate, web on CloudFront + S3/Lambda via OpenNext), cdk-nag, Checkov, assertion tests. Confirm compute choice with the user at this phase.
-7. **Claude hooks** + `settings.json`. Dropped: the hooks were removed in PR #43. `settings.json` keeps permission rules.
-8. **Skills + agents**.
-9. **CI workflows** (ci, security, infra, review, risk) + `check-gates.ts` + `classify-risk.ts`. Only `ci.yml` was built. `check-gates.ts` and `classify-risk.ts` were removed in PR #43.
-10. **`gh-setup.sh`** (the human runs it after pushing to GitHub).
-11. **Docs**: CLAUDE.md, REVIEW.md files, ADRs, runbooks, PR template.
-12. **Gate fixtures** script (§11). Dropped: removed in PR #43 (issue #28, closed as not planned).
+1. **Wave 1: foundation, docs, skills.** Done. Rush, tooling, git hooks, security configs, docs, skills, agents.
+2. **Wave 2: code.** Done. Shared packages, the sample project (contracts, Fastify API, Next.js web, Bruno, Playwright), local Jaeger.
+3. **Wave 3: platform, infra, CI.** In progress (owner go-ahead 2026-10-22). Done so far: `platform/infra` (Cognito user pool with Google sign-in, SSM parameters), `packages/cdk-constructs`, the sample CDK app, and the three workflows. See [[Status]] section 5.
+
+After the waves 1 and 2, the owner removed the gate system (PR #43). Later PRs #44 to #57 are in [[Status]] section 0.
 
 ---
 
 ## 11. Verification
 
-Happy path:
-
-- `rush install && rush build && rush lint && rush test` pass at the root.
-- `rush build --impacted-by @sample-fullstack/contracts` builds its contracts, api, web, infra – and nothing from `sample-api-only`.
-- `git commit` with a bad message fails (commit-msg). `git push` runs `rush audit` when the lockfile changed (pre-push). A failing test is caught by `rush test` in CI.
-- Run api + web. Playwright passes. `cdk synth` passes with zero nag errors.
-
-**Gate fixtures.** Dropped (removed in PR #43; issue #28 closed as not planned). The plan had a table of bad changes that a gate must reject (for example `it.skip`, `any`, an edit to a gate file, a lowered coverage threshold, `git commit --no-verify`, `cdk deploy`, a stop with a failing test) and a script `scripts/gate-fixtures.sh` that ran them nightly. The script, the table, and `docs/standards/gate-fixtures.md` are gone. Gate strategy: to be rethought (owner, 2026-11-04).
+- `node common/scripts/install-run-rush.js install` then `verify` pass at the root. `verify` runs build, lint, typecheck, test, and e2e.
+- `rush build --impacted-by <project>` builds that project and what depends on it.
+- A commit with a bad message fails at `commit-msg`. A push runs `rush audit` when the lockfile changed.
+- `rush e2e` runs Playwright and the Bruno collection for each project that has them. `cdk synth` passes with zero nag errors.
+- CI runs the same checks on each PR for the impacted projects.
 
 ---
 
-## 12. Amendments (user, during build)
+## 12. Owner decisions
 
-1. **npm scope `@vprprudhvi/`.** Names: `@vprprudhvi/tooling-<x>`, `@vprprudhvi/shared-<x>` (`packages/<x>`), `@vprprudhvi/<project>-<kind>` (`projects/<project>/<kind>`), `@vprprudhvi/platform-infra` (`platform/infra`). CODEOWNERS owner: `@vprprudhvi`.
-2. **Lambda-first compute.** api = Fastify on Lambda (`@fastify/aws-lambda`) + API Gateway HTTP API. web = Next.js via OpenNext (CloudFront + S3 + Lambda).
-3. **Platform infra** (`platform/infra`): one Cognito user pool, imported Route53 hosted zone, ACM wildcard cert. IDs go to SSM `/platform/<env>/...`. Project infra reads them via SSM helpers in `shared-cdk-constructs`, and makes its own Cognito app client, DNS records, Lambdas. No code imports `platform/infra`. Changes there are high risk.
-4. **Single-maintainer repo.** GitHub blocks self-approval. Agents open PRs from a bot account / GitHub App. The 2-approval tier becomes 1 human + all automated reviews until a second maintainer exists.
-5. **Orchestration.** Sonnet: code. Haiku: markdown. Main session: verify + small commits.
-6. **Python + Go backends (occasional).** Dropped (removed in PR #43). The repo is TypeScript and JavaScript only. The sample `api-py` and `api-go`, the Python and Go CDK constructs, guides, skills, review templates, and ADR 0007 are deleted. Issues #17 (Go log redaction) and #26 (Opengrep rules for Python and Go) are closed as not planned.
-7. **Bruno for API docs + tests; Playwright mandatory for web.**
-   - Bruno collection per project: `projects/<name>/bruno/` (`bruno.json`, `environments/local.bru|dev.bru|staging.bru`, one folder per resource, one `.bru` per route). Secrets only as `{{process.env.X}}`; never in env files (gitleaks). Each request has `docs` block (purpose, auth, errors) and `tests`/`assert` blocks (status, error envelope shape, key fields).
-   - Runner: `@usebruno/cli` (`bru run --env local --reporter-junit`), pinned in an autoinstaller or the project devDeps. Each api part's `_phase:e2e` starts the server on a free port (Fastify listen), runs the project's Bruno folder for that part, stops the server.
-   - Gate `bruno-coverage` (in `check-gates.ts`). Dropped: removed in PR #43. The rule stays in CLAUDE.md rule 10: each route has a Bruno request with docs and assertions. A reviewer checks it.
-   - Playwright: each `kind:web` project has `e2e/` with `@playwright/test` + `@axe-core/playwright`. `_phase:e2e` builds + starts Next (`next start`) and runs Playwright (chromium in PR; chromium+firefox+webkit nightly). Screenshots/trace on failure as CI artifacts.
-   - Gate `playwright-coverage`. Dropped: removed in PR #43. The rule stays in CLAUDE.md rule 10: each page has a Playwright spec with `page.goto` and an axe check. A reviewer checks it.
-   - Rush: new phase `_phase:e2e` (depends on self `_phase:build`), new command `e2e`, and `verify` includes it. `rush e2e` is manual: no hook and no CI job runs it since PR #43.
-   - Anti-skip additions for Playwright and Bruno. Dropped: the anti-skip scan was removed in PR #43.
-8. **OpenTelemetry end-to-end tracing.**
-   - New shared package `packages/telemetry` (`@vprprudhvi/shared-telemetry`): one `initTelemetry({ serviceName })` for Node (OTel SDK, W3C tracecontext + baggage propagators, OTLP exporter, resource attrs `service.name`, `service.version`, `deployment.environment`, `cloud.*`), helpers `withSpan()`, `getTraceContext()`. Only this package imports `@opentelemetry/*` SDK packages (lint `no-restricted-imports`); app code may import `@opentelemetry/api` only via re-exports from shared-telemetry.
-   - `shared-logger` (pino) injects `trace_id`, `span_id`, `trace_flags` into every log line (pino OTel mixin). Logs are JSON. 
-   - Web: Next.js `instrumentation.ts` registers telemetry (server); browser fetch adds `traceparent` via `@opentelemetry/sdk-trace-web` + fetch instrumentation (sampled), so one trace spans browser → Next server → api.
-   - API TS: `@fastify/otel` instrumentation; route spans named `<METHOD> <route>`; error spans record exceptions; response header `traceparent` echoed for debugging; error envelope `requestId` = trace id.
-   - Lambda: ADOT Lambda layer (collector) added by the shared Lambda construct in `shared-cdk-constructs`; env `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_PROPAGATORS=tracecontext,baggage,xray`; export to X-Ray + CloudWatch. API Gateway tracing on. Sampling: 100% non-prod, 10% prod + always errors (parent-based).
-   - Local: `docker compose` with Jaeger (or otel-collector + Jaeger) for `rush e2e`/dev; `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`.
-   - Checks: (a) lint: no `console`, no direct OTel SDK imports outside shared-telemetry; (b) Opengrep: logger calls without structured object, PII keys in span attributes; (c) tests: an api inject test asserts incoming `traceparent` is continued (same trace id in response + log line); a Playwright test asserts the api call carries `traceparent`; Bruno asserts response `traceparent` header exists; (d) cdk assertions: every Lambda has the ADOT layer + tracing active.
-   - Docs: `docs/standards/observability.md` (span naming, attribute rules, no PII, log fields, sampling, how to find a trace).
-9. **Hierarchical agent docs (table of contents style).**
-   - Root `CLAUDE.md` (≤ 60 lines) = repo-wide conventions (the non-negotiable rules) + a routing table: "If you do X → read doc Y / use skill Z". No deep detail. `AGENTS.md` stays a symlink.
-   - Nested `CLAUDE.md` (Claude loads them when working in that tree), each ≤ 60 lines, each links to docs/skills: `projects/CLAUDE.md` (project anatomy, kinds, contracts flow), `projects/<kind>` guides live in `docs/guides/{web,api,contracts,infra}.md` (the Python and Go guides were removed in PR #43); `platform/CLAUDE.md`; `packages/CLAUDE.md`; `tooling/CLAUDE.md` (high risk, human review); `docs/CLAUDE.md` (STE100 writing rules); `.github/CLAUDE.md` (high risk, human review).
-   - Each nested file has an `AGENTS.md` symlink for non-Claude agents.
-   - Detail moves to `docs/` (standards, guides) and skills; nothing from the current CLAUDE.md is lost.
+1. **npm scope `@vprprudhvi/`.** Names: `@vprprudhvi/tooling-<x>`, `@vprprudhvi/shared-<x>`, `@vprprudhvi/<project>`, `@vprprudhvi/platform-infra`. CODEOWNERS owner: `@vpr1995`.
+2. **Lambda-first compute.** API: Fastify on Lambda (`@fastify/aws-lambda`) behind an API Gateway HTTP API. No catch-all route. Each route is written by hand in the project stack, with the JWT authorizer unless the stack marks it public. Web: Next.js. The sample web runs locally. No stack deploys a web site.
+3. **Platform infra** (`platform/infra`): one Cognito user pool with Google sign-in. Its ids go to SSM `/platform/<env>/...`. Project infra reads them through SSM helpers in `shared-cdk-constructs` and makes its own Cognito app client. No code imports `platform/infra`. Changes there are high risk. Region: `us-east-1` only. There is no Route53 zone and no ACM certificate.
+4. **Environments:** `local` and `prod` only ([ADR 0011](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/adr/0011-local-and-prod-environments.md)). One AWS account. Platform deploys only `prod`.
+5. **Single maintainer.** No bot account. Agent PRs use the owner's GitHub user. The owner reviews and merges each PR. GitHub enforces no approval count.
+6. **Deploy rule.** Root `CLAUDE.md` rule 4: never `--no-verify`, `git push --force`, or `cdk destroy`. `cdk deploy` is allowed for a project stack. Never deploy `platform/infra`.
+7. **Orchestration.** The main session plans, delegates, verifies, and commits. Opus does hard work (security, architecture). Sonnet does normal features, tests, and reviews. Haiku does Markdown and mechanical edits.
+8. **TypeScript and JavaScript only.**
+9. **Bruno for API docs and tests. Playwright for web.**
+   - Bruno collection in `projects/<name>/bruno/`: `bruno.json`, `environments/local.bru`, one folder for each resource, one `.bru` file for each route. Each request has a `docs` block and `assert` or `tests` blocks. Secrets are read as `{{process.env.X}}`.
+   - `scripts/e2e.mjs` starts the built API on a free port, runs `bru run`, and stops the server. `_phase:e2e` runs it.
+   - Playwright (`@playwright/test`, `@axe-core/playwright`): Chromium only. Specs sit in `web/e2e/`.
+   - `_phase:e2e` is never cached. `verify` includes it. `e2e-verify` has no dev stack.
+10. **OpenTelemetry tracing** ([ADR 0009](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/adr/0009-opentelemetry-tracing.md)).
+    - `@vprprudhvi/shared-telemetry`: `initTelemetry`, `withSpan`, `getTraceContext`, and a small traced `fetch` for the browser. Only this package imports the OpenTelemetry SDK packages.
+    - `@vprprudhvi/shared-logger` (pino) adds `trace_id`, `span_id`, and `trace_flags` to each log line. It redacts known secret keys down to depth 3.
+    - The sample API uses `@fastify/otel`. The sample Lambda flushes spans inline in `src/api/lambda.ts`, with a 2 second limit.
+    - `TracedNodeFunction` in `shared-cdk-constructs` adds the ADOT collector layer and turns tracing on. Sampling: parent-based, 100% outside prod, 10% in prod.
+    - Local: `docker-compose.yml` runs Jaeger. Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`.
+    - Rules: [observability.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/observability.md).
+11. **Hierarchical agent docs.** Root `CLAUDE.md` is a table of contents. Nested `CLAUDE.md` files hold area rules. Detail lives in `docs/` and skills.
+12. **Dependencies.** `rush add -p <pkg>`. No human approval when `rush audit` passes. If it fails, stop and ask the owner.
+13. **Reviewer agents run locally only.** The owner starts each ticket by hand.
 
 ---
 
-## 13. Status at Wave 2 pause (2026-10-22, 18:30 CDT)
+## 13. Current state
 
-This section is a history snapshot. PR #43 (2026-11-04) removed the gate system, the Claude hooks, and the Python and Go code that this section lists. Those items are marked below.
+Wave 3 is in progress (owner go-ahead 2026-10-22). The latest change is PR #57 (2026-11-05). The repo has 0 open issues. New work uses the issue form. The build state, the merged PRs, and the open facts are in [[Status]].
 
-**User instruction: do NOT start Wave 3 until the user says so.**
+---
 
-### Done (main, tree clean, 33 commits after 82e9388)
+## History
 
-- Wave 1: docs, skills, agents, Rush foundation, tsconfig/ESLint/vitest/prettier/commitlint, security configs, git hooks, docs hierarchy, audit split, license policy.
-- Wave 2:
-  - Shared packages: result 1f7e4ee, telemetry 0b7b59e, logger 0aea4f1, flags 5e28715.
-  - Contracts 9a1ee7e, 46dc66f. TS APIs 51f9afd, 87a1ae3. Web 1f6e0a2. Bruno 0fb077e, 599c0ec. api-py 477aa4f and api-go e26bc2e (both removed in PR #43). Jaeger 2e38a14. rush.json ddee99b. .gitignore 3916f30.
-  - Git hook-lock fix ccf4b41 (orchestrator edit under plan, user to review).
-  - User-approved gate edits (the gate code is removed in PR #43; `cbba49a` is a license exception that stays): cbba49a (caniuse-lite@1 named runtime license exception, expires 2027-10-22), 240f632 (security/detect-non-literal-fs-filename off for scripts/gates/lib/fs-io.mjs only), b4a1291 (pre-push runs bruno-coverage, playwright-coverage, anti-skip).
-  - App fixes: 8fed9b0, 1e32bc1 (bounded Lambda span flush, 2 s), f248859 (case-insensitive redaction), 508bdfc (Go NaN sampler; Go removed in PR #43), 0f118fa (removed noqa).
-  - Gate code (removed in PR #43): 2bd4b86 helpers, 83e91fe guard-bash/protect-gates/block-secrets, 4e76d8d anti-skip, 6ebd994 coverage gates, 30812db gate-integrity, 5e9c15b Stop/require-verify/edit hooks, 57ede5a hook wrappers + settings.pending.json (NOT active), 92506b5 gates.md + skills handoff + docs-sync test.
-- Proof: cache-free rush verify 58 ops exit 0; later verify 70 ops exit 0; gate tests 675/675; audit pass A 201 deps 0 high, pass B 0 critical; license-check pass; anti-skip over 82e9388...HEAD pass (378 files). The gate tests and anti-skip are removed in PR #43.
+Facts of the original plan (2026-10-22) that changed:
 
-### Decisions
-
-- Coverage stays at lines/statements/functions 80, branches 75 (TS), 80 (py, go: removed in PR #43).
-- 90% diff coverage = a SEPARATE task after everything is complete. Do not put it in Wave 3.
-- Rush tags use `/` (project/<name>, kind/<kind>); Result failure helper is fail/Fail/isFail.
-
-### Open follow-ups (fix as we go)
-
-1. Dropped (removed in PR #43): gate-integrity misses `git reset` that moves HEAD back past a human gate commit.
-2. Dropped (removed in PR #43): `cp -r fake/.claude .` or rsync could plant `.claude/state/last-verify.json`.
-3. Dropped (removed in PR #43): anti-skip let a test with no assertion through.
-4. Go api has no log redact list (Go removed in PR #43); TS redaction depth 3 levels; secrets in URL query strings (issue #17, closed as not planned).
-5. Deferred: nonce-based CSP (web uses 'unsafe-inline'), Docker image digest pins, BOM/NEL title handling, sha256 object-format repos, py-collection-hook only in conftest/ini files (Python removed in PR #43).
-6. Dropped (removed in PR #43): guard-bash was heuristic.
-7. docs still mention `tag:project:<name>`, `docker-compose.otel.yml`, `instrumentation-client.ts` in places; check before Wave 3.
-8. `rush change --verify` cannot run until a real origin remote exists.
-
-### Wave 3 (when user resumes)
-
-platform/infra (Cognito, Route53 import, ACM wildcard, SSM /platform/<env>/...), packages/cdk-constructs (Lambda construct with ADOT layer), projects/*/infra, CI workflows (ci, sast, deps, infra, claude-review, risk-classify, nightly, release, rollback; only `ci.yml` was built), gh-setup. Dropped in PR #43: check-gates, classify-risk, and Wave 4 (the gate fixtures script and the activation of settings.pending.json). Split agents by file ownership up front; builders verify with --only; one integrate verify; small review batches.
+- **Sample projects.** The plan had `sample-fullstack` and `sample-api-only`, each with separate `contracts`, `web`, `api`, and `infra` packages. They became one `projects/sample` with one package ([ADR 0010](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/adr/0010-single-package-projects.md)). `projects/national-parks-tracker` was added.
+- **Names.** `@shared/*` became `@vprprudhvi/shared-*`. The tags `project:<name>` and `kind:<kind>` became `project/<name>`, `shared`, `tooling`, and `platform`.
+- **Environments.** `dev`, `staging`, and `prod` became `local` and `prod` ([ADR 0011](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/adr/0011-local-and-prod-environments.md)). A staged release flow was not built.
+- **Gates (PR #43, 2026-11-04).** The gate system, all Claude hooks, the Stop hook, the anti-skip scan, the gate fixtures, and the gate-file protection were removed. Python and Go support (sample `api-py` and `api-go`, their CDK constructs, guides, skills, and ADR 0007) was removed.
+- **Security tools.** Opengrep, OSV-Scanner, and Checkov were removed in PR #53. TruffleHog, njsscan, cfn-lint, and Scorecard were never set up. The dependency-cruiser config was deleted in PR #45. The 90 percent diff-coverage idea became the 80 percent changed-line check (PR #55).
+- **Workflows.** The plan listed `sast.yml`, `deps.yml`, `infra.yml`, `claude-review.yml`, `risk-classify.yml`, `nightly.yml`, `release.yml`, `rollback.yml`, and `scorecard.yml`. They were not built. Only `ci.yml`, `secrets.yml`, and `warm-cache.yml` exist.
+- **Other items not built.** Stryker mutation tests, the `check-gates` and `classify-risk` scripts, `scripts/gh-setup.sh`, the GitHub merge queue, GitHub Environments, OpenNext web deploy, Route53 and ACM resources, snapshot tests for stacks, and the branch-name CI check.
+- **Review rules.** The plan had a bot account (GitHub App) for agent PRs and tiered approval counts (0, 1, 2). The owner dropped both. The agent sets a `risk:*` label. The owner reviews and merges.
+- **Labels.** `lint-exception`, `test-removal`, `large-pr`, and `go` were deleted on 2026-11-05.
+- **Hooks.** The plan had Claude hooks for session start, prompt context, and the Stop hook. The repo has one PostToolUse hook (`lint-on-edit.mjs`, PR #55) and deny rules (PR #57).
+- **Wave 4.** The gate fixtures script and the activation of `.claude/settings.pending.json` were dropped.
