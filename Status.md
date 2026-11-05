@@ -29,7 +29,9 @@ What runs now:
 
 CI does not run typecheck, e2e, `cdk synth`, Opengrep, or coverage gates. `rush verify` and `rush e2e` are manual. Run `rush verify` by hand before a PR and keep the output.
 
-GitHub issues closed as not planned because of PR #43: #17 (Go log redaction), #19 (90 percent diff coverage), #26 (Opengrep rules for Python and Go), #28 (gate fixtures in CI), #29 (gate-file exemption for new projects), #30 (speed up the local gates), #31 (cdk diff gate for `platform/infra`). Issue #27 (nightly audit) stays open. Only the pnpm lockfile exists now. Issue #16 (Stop hook output) is still open on GitHub, but the Stop hook is gone. TODO(owner): close #16.
+GitHub issues closed as not planned because of PR #43: #17 (Go log redaction), #19 (90 percent diff coverage), #26 (Opengrep rules for Python and Go), #28 (gate fixtures in CI), #29 (gate-file exemption for new projects), #30 (speed up the local gates), #31 (cdk diff gate for `platform/infra`). Issue #27 (nightly audit) and issue #16 (Stop hook output) were closed later in the backlog reset.
+
+**Backlog reset (owner, 2026-11-04):** all open issues are closed as not planned: #16, #18, #21 to #25, #27, #35 to #42. New issues replace them. The issue references below are history.
 
 ## 1. Sources of truth
 
@@ -186,7 +188,7 @@ Fix these as the work continues. Old tracker ids are in brackets. An open item l
 26. [`bl-stop-synth-env`] Done (2026-10-23, d15a4c4, docs 98bfa15). History: the Stop gate and `synth-changed` are removed in PR #43. Was: The Stop gate runs `cdk synth --quiet` with no `-c env` (`scripts/gates/lib/stop-checks.mjs`, `cdkSynthCheck`). An app that reads the `env` context always fails there. The pre-push synth (`synth-changed`) passes each env. Fix: loop over `discoverEnvironments` from `lib/synth-changed.mjs` and add a test for an app that reads `env`. Gate file, so a human applies it.
 27. [`bl-cdk-test-load`] Done (2026-10-23). History: the Stop gate and `traced-python-function.test.ts` are removed in PR #43. `createVitestConfig` has a `testTimeout` option; `shared-cdk-constructs` uses 30000 ms. Was: Under the full Stop-gate verify, 7 `shared-cdk-constructs` tests time out at 5000 ms (for example `http-api.test.ts:116`, `traced-python-function.test.ts:42`). They pass alone (`rush test -o @vprprudhvi/shared-cdk-constructs`, 11 s). Same class as `bl-gate-test-load`. A fix sets `testTimeout` for CDK tests in a gate file, so a human decides.
 28. [`bl-new-project-unlock`, #29](https://github.com/vpr1995/prudhvi-software-factory/issues/29) Dropped: closed as not planned (removed in PR #43 cleanup). There is no gate-file block, so a new project needs no exemption and no handoff folder. `register-project.mjs` is removed in PR #43.
-29. [`bl-stop-clip-tail`, #16](https://github.com/vpr1995/prudhvi-software-factory/issues/16) Dropped (removed in PR #43). The Stop hook is gone. The issue is still open on GitHub. TODO(owner): close #16.
+29. [`bl-stop-clip-tail`, #16](https://github.com/vpr1995/prudhvi-software-factory/issues/16) Dropped (removed in PR #43). The Stop hook is gone. Closed in the backlog reset.
 30. [`bl-skills-rush-add`] Dropped (removed in PR #43). PR #43 rewrote the skills, and `gates.md` and the handoff folder are gone. The dependency rule is now: run `rush add -p`; `pre-push` and CI run `rush audit` when the lockfile changes (root `CLAUDE.md`). TODO(owner): check that no skill line still says "without human approval" for a dependency.
 31. [`bl-pyg-deps-push`] Dropped (removed in PR #43). Python and Go are gone.
 32. [`bl-lock-install-check`] Partly done (CI, PR #8): `ci.yml` runs `rush install` on every pull request, so a lock that does not match `repo-state.json` or `package.json` fails CI. The local check is dropped: `dep-checks.mjs`, `local-gates.sh` and the `deps.yml` plan are removed in PR #43 or not built.
