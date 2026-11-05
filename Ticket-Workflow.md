@@ -36,9 +36,8 @@ A ticket moves in this order:
 7. The issue closes when the PR merges. The agent never closes an issue.
 8. Work one ticket at a time. Rush runs one command at a time.
 9. Set `needs-human` and write a comment when any of these is true:
-   - The work needs a gate-file change ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 3).
    - The work needs a decision that the ticket does not make.
-   - The PR had 3 failed review rounds ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 13).
+   - The PR had 3 failed review rounds ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 12).
 10. A blocked ticket gets the `blocked` label and a comment that names the blocker.
 
 ## Agent loop (planned, not active)
@@ -50,7 +49,7 @@ The planned loop:
 1. List the open issues with the label `agent:ready`. Skip any issue with `needs-human` or `blocked`.
 2. Take the first issue on the board. Add `agent:in-progress`. Move it to In progress.
 3. Read the issue, [[Definition of Done]], and the repo `CLAUDE.md`.
-4. Create a branch. Do the work. Run `verify`.
+4. Create a branch. Do the work. Run `rush verify` by hand and keep the output.
 5. Open one PR with `Closes #n`. Move the ticket to In review.
 6. Fix review findings. After 3 failed rounds, add `needs-human`, write a comment, and stop.
 7. After the merge, GitHub closes the issue. Remove `agent:in-progress`. Take the next ticket.
