@@ -28,7 +28,7 @@ A ticket moves in this order:
 
 ## Rules
 
-1. The owner grooms the board. The owner writes and orders the tickets.
+1. The owner grooms the board and orders the tickets. The owner writes each ticket, or approves the draft text of the `plan-tickets` skill before the agent creates the issues.
 2. Create each issue with the Ticket issue form ([ticket.yml](https://github.com/vpr1995/prudhvi-software-factory/blob/main/.github/ISSUE_TEMPLATE/ticket.yml)). It has these fields: **Context**, **Acceptance**, **Risk tier**, **Notes**, and a Definition of Done checkbox. Blank issues are off.
 3. Only a human edits Acceptance. An agent never changes it. An agent can ask for a change in a comment.
 4. A ticket is Ready only when it has the `agent:ready` label and an Acceptance list.
