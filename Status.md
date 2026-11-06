@@ -2,7 +2,7 @@ Moved from `docs/build/status.md` on 2026-10-30.
 
 # Build status and resume guide
 
-Last update: 2026-11-05. Current state: **Wave 3 in progress.** The latest change is PR #57 (2026-11-05): Bash deny rules for the agent. PRs #44 to #57 are listed in section 0. CI: `ci.yml` was rewritten in PR #51.
+Last update: 2026-11-05. Current state: **Wave 3 in progress.** The latest changes are PR #61 (agents do not deploy; git worktrees allowed) and PR #62 (doc lint in CI). PRs #44 to #57 are listed in section 0. CI: `ci.yml` was rewritten in PR #51.
 
 Read this file before you continue the build of this repo. It tells you what is done, what is open, and how to work on Wave 3. Items that PR #43 removed stay in the lists as history. They are marked "removed in PR #43" or "dropped".
 
@@ -47,7 +47,7 @@ PR #52 is closed (a test of the CI matrix).
 | pre-commit  | gitleaks scan of staged files, then lint-staged (Prettier and ESLint; actionlint, zizmor, and pinact on staged workflow files)                                                                                                                                                                                                                                                  |
 | commit-msg  | commitlint                                                                                                                                                                                                                                                                                                                                                                      |
 | pre-push    | `rush audit`, only when `common/config/rush/pnpm-lock.yaml` changed since the merge base with `origin/main`                                                                                                                                                                                                                                                                     |
-| CI          | `ci.yml`, pull requests only, any target branch. The diff is the PR head against the merge base with the target. Job `plan`: `rush check`, the tsconfig check, `rush audit` when the lockfile changed (it installs only then), and the list of impacted projects. Job `project` (one for each impacted project, installs through the `repo-setup` action): build `--to`, then lint, typecheck, test, coverage on changed lines (at least 80%), and e2e, each `--only`. Job `knip` (whole repo). Job `workflow-lint` (actionlint, zizmor, pinact). Job `ci-result` (required). |
+| CI          | `ci.yml`, pull requests only, any target branch. The diff is the PR head against the merge base with the target. Job `plan`: `rush check`, the tsconfig check, doc lint (PR #62), `rush audit` when the lockfile changed (it installs only then), and the list of impacted projects. Job `project` (one for each impacted project, installs through the `repo-setup` action): build `--to`, then lint, typecheck, test, coverage on changed lines (at least 80%), and e2e, each `--only`. Job `knip` (whole repo). Job `workflow-lint` (actionlint, zizmor, pinact). Job `ci-result` (required). |
 | CI          | `secrets.yml`: gitleaks over the PR commits (required check `gitleaks`).                                                                                                                                                                                                                                                                                                        |
 | CI          | `warm-cache.yml`: on push to `main` and by hand. It saves the build caches.                                                                                                                                                                                                                                                                                                     |
 | Claude Code | `.claude/settings.json`: allow and deny rules. Deny: hook skip, force push, `cdk destroy`, `npm`, `pnpm`, and `yarn` installs, and reads of `.env`, `~/.aws`, and `~/.ssh`. One PostToolUse hook, `tooling/eslint-config/scripts/lint-on-edit.mjs`. It runs ESLint and tsc for the project of the edited file. It reports only and never blocks.                                  |
@@ -111,7 +111,7 @@ CI does not run `cdk synth`. cdk-nag runs inside the infra unit tests (`Template
 ### 3.1 Wave 1: foundation, docs, skills (done)
 
 - Rush 5.181.0, pnpm 10.34.7, Node 24.11.1. Phases: `_phase:build`, `_phase:lint`, `_phase:typecheck`, `_phase:test`, `_phase:e2e`. Commands: `build`, `rebuild`, `lint`, `typecheck`, `test`, `e2e`, `verify`, `prettier`, `commitlint`, `license-check`, `audit`, `knip`, `new`, `add-part`.
-- Tooling: `tooling/tsconfig`, `tooling/eslint-config`, `tooling/vitest-config`, `tooling/templates`, Prettier, commitlint, lint-staged, Knip.
+- Tooling: `tooling/tsconfig`, `tooling/eslint-config`, `tooling/vitest-config`, `tooling/templates`, `tooling/repo-checks`, Prettier, commitlint, lint-staged, Knip.
 - Security configs: gitleaks, audit-ci (split: runtime high, all-deps critical), license allowlist (strict runtime list, tooling-only list), ESLint security rules and the local rule `local/no-secret-in-log`, and actionlint, zizmor, and pinact for workflow files. Opengrep, OSV-Scanner, and Checkov were removed in PR #53.
 - Git hooks: `pre-commit`, `commit-msg`, `pre-push`, `prepare-commit-msg`, `post-checkout`, `post-merge`.
 - Docs: root and nested `CLAUDE.md` (table of contents), standards, guides, ADR 0001 to 0006 and 0008 to 0011, REVIEW files, runbooks, CODEOWNERS, PR template.
@@ -154,7 +154,7 @@ The gate code, the hook wrappers, and the Python and Go APIs were also built in 
 | cdk-nag findings that cannot be met go in one acknowledgments file for each stack (cdk-nag 3 `Validations.of().acknowledge`), with a reason. The owner approves each entry. Examples: 2 IAM5 in `TracedFunctionBase`, APIG4 in the sample stack, COG8 and COG2 in the platform stack.              | Wave 3                                     |
 | Versions: `aws-cdk-lib` 2.273.0, `aws-cdk` 2.1145.0, `constructs` 10.8.1, `cdk-nag` 3.0.2, TypeScript ~7.0.2 (PR #46). There is no release-age rule (owner, 2026-10-25).                                                                                                                         | Wave 3, PR #46                             |
 | 2026-11-04: remove the gate system, the Claude hooks, and Python and Go support.                                                                                                                                                                                                                  | PR #43                                     |
-| 2026-11-05: one deploy rule (root `CLAUDE.md` rule 4): never `--no-verify`, force push, or `cdk destroy`. `cdk deploy` is allowed for a project stack to test a change. Never deploy `platform/infra`. A human deploys it.                                                                         | Root `CLAUDE.md` rule 4                    |
+| 2026-11-05: one deploy rule (root `CLAUDE.md` rule 4): never `--no-verify`, force push, `cdk deploy`, or `cdk destroy`. Agents do not deploy. The owner deploys (PR #61). | Root `CLAUDE.md` rule 4                    |
 | 2026-11-05: no bot account. Agent PRs use the owner's GitHub user. The owner reviews and merges each PR by convention. CODEOWNERS marks the paths for the owner's review. The ruleset enforces no approval count.                                                                                  | Ruleset, CODEOWNERS                        |
 | 2026-11-05: risk labels `risk:low`, `risk:medium`, `risk:high`. The agent sets one on each PR. The label is for the reviewer. Nothing reads it.                                                                                                                                                    | [[Ticket Workflow]]                        |
 | 2026-11-05: dependency rule. Add with `rush add -p <pkg>`. No human approval when `rush audit` passes. If the audit fails, stop and ask the owner.                                                                                                                                                  | Root `CLAUDE.md`                           |
@@ -201,7 +201,7 @@ Wave 3 scope and state:
 
 Wave 3 rules:
 
-- Follow root `CLAUDE.md` rule 4 for `cdk deploy` and `cdk destroy`.
+- Follow root `CLAUDE.md` rule 4: agents never run `cdk deploy` or `cdk destroy`.
 - Split the agents by file ownership. They can run in parallel.
 - Each builder runs `verify --only` for its own packages. The orchestrator runs one full verify at integration.
 - Use a bounded review: one review per area, then skeptics with fixed pass criteria.

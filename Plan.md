@@ -44,7 +44,7 @@ packages/                  # shared, project-neutral code
 platform/
   infra/                   # shared AWS resources (Cognito user pool, SSM parameters)
 tooling/
-  eslint-config/  tsconfig/  vitest-config/  templates/
+  eslint-config/  tsconfig/  vitest-config/  templates/  repo-checks/
 common/
   config/rush/             # rush configs, command-line.json, pnpm-lock
   git-hooks/               # pre-commit, commit-msg, pre-push and more
@@ -170,7 +170,7 @@ Allowlists and rule files (`.gitleaks.toml`, `.github/zizmor.yml`, `audit-ci.jso
 - Allow: the Rush wrapper (`node common/scripts/install-run-rush.js`), `git status`, `git diff`, `git log`, `git show`, and `gh pr view`.
 - Deny: hook skip (`--no-verify`, `git commit -n`), force push, `cdk destroy`, `npm`, `pnpm`, and `yarn` installs, and reads of `.env*`, `~/.aws/**`, and `~/.ssh/**`.
 - One PostToolUse hook for `Edit`, `Write`, and `MultiEdit`: `tooling/eslint-config/scripts/lint-on-edit.mjs`. It runs ESLint and tsc for the project of the edited file. It reports findings and never blocks.
-- Deploy rule: root `CLAUDE.md` rule 4. An agent can run `cdk deploy` for a project stack to test a change. Never deploy `platform/infra`. A human deploys it.
+- Deploy rule: root `CLAUDE.md` rule 4. Agents never run `cdk deploy`. Agents test locally. The owner deploys.
 - The agent shows real `rush verify` output before it says "done" (rule 1). No hook enforces this.
 
 ---
@@ -211,7 +211,7 @@ All three agents are read-only and run locally. They never deploy.
 Actions are pinned by SHA. Each workflow sets least-privilege `permissions:`. The workflows are in `.github/workflows`:
 
 - `ci.yml`: pull requests only, any target branch. The diff is the PR head against the merge base with the target.
-  - Job `plan`: `rush check`, the tsconfig check, `rush audit` when the pnpm lockfile changed, and the list of impacted projects.
+  - Job `plan`: `rush check`, the tsconfig check, doc lint (`tooling/repo-checks`, PR #62), `rush audit` when the pnpm lockfile changed, and the list of impacted projects.
   - Job `project`: one job for each impacted project. It builds with `--to`, then runs lint, typecheck, test, the coverage check on changed lines, and e2e, each with `--only`. It sets up through the `repo-setup` action.
   - Job `knip`: Knip on the whole repo.
   - Job `workflow-lint`: actionlint, zizmor, and pinact.
@@ -310,7 +310,7 @@ After the waves 1 and 2, the owner removed the gate system (PR #43). Later PRs #
 3. **Platform infra** (`platform/infra`): one Cognito user pool with Google sign-in. Its ids go to SSM `/platform/<env>/...`. Project infra reads them through SSM helpers in `shared-cdk-constructs` and makes its own Cognito app client. No code imports `platform/infra`. Changes there are high risk. Region: `us-east-1` only. There is no Route53 zone and no ACM certificate.
 4. **Environments:** `local` and `prod` only ([ADR 0011](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/adr/0011-local-and-prod-environments.md)). One AWS account. Platform deploys only `prod`.
 5. **Single maintainer.** No bot account. Agent PRs use the owner's GitHub user. The owner reviews and merges each PR. GitHub enforces no approval count.
-6. **Deploy rule.** Root `CLAUDE.md` rule 4: never `--no-verify`, `git push --force`, or `cdk destroy`. `cdk deploy` is allowed for a project stack. Never deploy `platform/infra`.
+6. **Deploy rule.** Root `CLAUDE.md` rule 4: never `--no-verify`, `git push --force`, `cdk deploy`, or `cdk destroy`. Agents do not deploy. The owner deploys.
 7. **Orchestration.** The main session plans, delegates, verifies, and commits. Opus does hard work (security, architecture). Sonnet does normal features, tests, and reviews. Haiku does Markdown and mechanical edits.
 8. **TypeScript and JavaScript only.**
 9. **Bruno for API docs and tests. Playwright for web.**

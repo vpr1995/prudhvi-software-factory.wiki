@@ -11,7 +11,7 @@ Each issue links to this page. A ticket is done when every item below is true. E
 ## Scope
 
 - [ ] The change does one thing. The diff is small. ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 5, [git-workflow](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/git-workflow.md) section 5)
-- [ ] You worked only in this repository. You did not build in a copy. ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 13)
+- [ ] You worked only in this repository or its git worktrees. You did not build in a copy outside git. ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 13)
 
 ## Tests and checks
 
@@ -21,7 +21,7 @@ Each issue links to this page. A ticket is done when every item below is true. E
 - [ ] Coverage meets the thresholds: lines 80%, branches 75%. CI checks that tests run at least 80% of the changed lines. ([testing](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/testing.md) section 2)
 - [ ] Each new API route has a Bruno request with docs and assertions. ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 10, [testing](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/testing.md) section 8)
 - [ ] Each new web page has a Playwright spec with `page.goto` and an axe check. ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 10, [testing](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/testing.md) section 9)
-- [ ] You did not use `--no-verify`, `git push --force`, or `cdk destroy`. You ran `cdk deploy` only as CLAUDE.md rule 4 allows. ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 4, [git-workflow](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/git-workflow.md) section 4)
+- [ ] You did not use `--no-verify`, `git push --force`, `cdk deploy`, or `cdk destroy`. You did not deploy. ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 4, [git-workflow](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/git-workflow.md) section 4)
 
 ## Code rules
 
