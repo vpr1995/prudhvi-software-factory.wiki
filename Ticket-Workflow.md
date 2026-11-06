@@ -24,7 +24,7 @@ A ticket moves in this order:
 | `agent:in-progress` | An agent works on this ticket now.                                             |
 | `needs-human`       | The agent stopped. A human must act. The ticket has a comment that tells why.  |
 | `blocked`           | Another ticket or an outside event blocks the work.                            |
-| `risk:low`, `risk:medium`, `risk:high` | The risk tier of a PR. The agent sets one on each PR: the highest tier that matches a changed path. The label is for the reviewer. Nothing reads it. |
+| `risk:low`, `risk:medium`, `risk:high` | The risk tier of a PR. The agent sets one on each PR: the highest tier that matches a changed path. The label is for the reviewer. The CI test guard also reads it: `risk:high` turns its findings into warnings. |
 
 ## Rules
 

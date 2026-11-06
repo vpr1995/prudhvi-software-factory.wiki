@@ -214,6 +214,10 @@ Only open facts about the code stay here. Items that PR #43 or the owner dropped
    - `projects/sample/src/api/lambda.ts` has static imports of `./config.js` and `./server.js`. `docs/guides/api.md` and `docs/standards/observability.md` say `lambda.ts` loads the server with a dynamic `await import('./server.js')` after `initTelemetry`.
    - `docs/onboarding.md` tells the reader to run `brew install gitleaks`. `scripts/security/install-tools.mjs` installs a pinned gitleaks binary (v8.28.0). The two notes differ.
 
+7. Confirmed bug: the `verify` skill earns no gate proof. It runs `rush verify --impacted-by git:origin/main` with a redirect and `; echo` after it. The gates give no credit for a git-ref selector or for a command after Rush (`tooling/repo-checks/scripts/lib/stop-gate-command.mjs`, `docs/guides/commands.md`). The commit gate then denies the commit. Fix with item 5.
+8. Doc drift: design section 6.6 says doc lint catches a missing script, skill, or agent. `doc-lint.mjs` checks only links, inline-code paths, and Rush commands. The design has `status: draft`, so doc lint skips it.
+9. Doc drift: the `pr-description` skill and the label table in [[Ticket Workflow]] say nothing reads the `risk:*` label. CI passes the labels to the test guard: `risk:high` turns its findings into warnings (`docs/standards/risk-tiers.md`).
+
 ## 5. Wave 3 (in progress)
 
 The owner started Wave 3 on 2026-10-22.
