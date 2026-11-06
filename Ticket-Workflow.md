@@ -39,6 +39,10 @@ A ticket moves in this order:
 9. Set `needs-human` and write a comment when any of these is true:
    - The work needs a decision that the ticket does not make.
    - The PR had 3 failed review rounds ([CLAUDE.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/CLAUDE.md) rule 12).
+   - CI failed 3 times on the PR (the CI cap of `/work-ticket`).
+   - A sub-skill of `/work-ticket` stopped or asked the human (for example `implement-feature`, `verify`, `pre-pr`, or `pr-description`).
+
+   At a stop, `/work-ticket` sets `needs-human`, removes `agent:in-progress`, and comments on the issue. If no PR exists, it opens a draft PR with `Closes #n` and the blocker. It posts one `factory-metrics` comment.
 10. A blocked ticket gets the `blocked` label and a comment that names the blocker.
 
 ## Work on a ticket
@@ -50,3 +54,15 @@ The owner starts each ticket by hand. There is no bot account. The agent works u
 3. Open one PR with `Closes #n`. Set one `risk:*` label.
 4. Fix review findings. After 3 failed rounds, add `needs-human`, write a comment, and stop.
 5. After the merge, GitHub closes the issue.
+
+## Designed work
+
+An M or L feature (a new route, page, stack, package, or data shape) goes through the design stages. A bug fix, a doc change, or a dependency bump skips them and starts at a ticket. The owner starts each stage by hand. Each gate is a decision of the owner.
+
+1. `/brainstorm`: writes `docs/designs/<slug>/brief.md`. **GATE 1:** the owner agrees the brief.
+2. `/design`: writes `docs/designs/<slug>/design.md`.
+3. `/design-review`: 5 read-only agents check the design. The skill opens the design PR. **GATE 2:** the owner merges the design PR.
+4. `/plan-tickets`: drafts one parent issue and one sub-issue for each task. The owner approves the draft text before the skill creates the issues. **GATE 3:** the owner adds `agent:ready` to each ticket.
+5. `/work-ticket <n>`: works one ticket and opens a PR. CI runs. **GATE 4:** the owner merges the PR.
+
+The skills are in `.claude/skills/`. The design is in `docs/designs/`.

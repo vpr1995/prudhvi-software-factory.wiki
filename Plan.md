@@ -1,4 +1,4 @@
-Moved from `docs/build/plan.md` on 2026-10-30. Rewritten on 2026-11-05 to describe the current repo.
+Moved from `docs/build/plan.md` on 2026-10-30. Rewritten on 2026-11-05 to describe the current repo. Updated on 2026-11-06 (PRs #58 to #71).
 
 # Plan: Agent-Safe Rush Monorepo
 
@@ -26,7 +26,7 @@ Stack:
 
 ```
 .claude/
-  settings.json            # permission rules and the lint-on-edit hook
+  settings.json            # permission rules and hooks (section 3)
   skills/                  # project skills (section 4)
   agents/                  # read-only reviewer agents
 .github/
@@ -44,7 +44,8 @@ packages/                  # shared, project-neutral code
 platform/
   infra/                   # shared AWS resources (Cognito user pool, SSM parameters)
 tooling/
-  eslint-config/  tsconfig/  vitest-config/  templates/  repo-checks/
+  eslint-config/  tsconfig/  vitest-config/  templates/
+  repo-checks/             # doc lint, test guard, verify gate, commit gate
 common/
   config/rush/             # rush configs, command-line.json, pnpm-lock
   git-hooks/               # pre-commit, commit-msg, pre-push and more
@@ -52,7 +53,7 @@ common/
 evals/reviewer/            # incident cases for the reviewer
 scripts/                   # git hook, security, and quality scripts
 CLAUDE.md  REVIEW.md  AGENTS.md -> CLAUDE.md symlink
-docs/  (adr/, standards/, guides/, runbooks/, templates/)
+docs/  (adr/, standards/, guides/, runbooks/, templates/, designs/)
 rush.json
 ```
 
@@ -168,10 +169,21 @@ Allowlists and rule files (`.gitleaks.toml`, `.github/zizmor.yml`, `audit-ci.jso
 ## 3. Claude Code settings (`.claude/settings.json`)
 
 - Allow: the Rush wrapper (`node common/scripts/install-run-rush.js`), `git status`, `git diff`, `git log`, `git show`, and `gh pr view`.
-- Deny: hook skip (`--no-verify`, `git commit -n`), force push, `cdk destroy`, `npm`, `pnpm`, and `yarn` installs, and reads of `.env*`, `~/.aws/**`, and `~/.ssh/**`.
-- One PostToolUse hook for `Edit`, `Write`, and `MultiEdit`: `tooling/eslint-config/scripts/lint-on-edit.mjs`. It runs ESLint and tsc for the project of the edited file. It reports findings and never blocks.
+- Deny: hook skip (`--no-verify`, `git commit -n`), force push, `cdk deploy`, `cdk destroy`, `npm`, `pnpm`, and `yarn` installs, reads of `.env*`, `~/.aws/**`, and `~/.ssh/**`, and edits and Bash commands that name the gate state folder under `.claude` (gitignored).
+- Ask: edits of `tooling/repo-checks/**`, `.github/workflows/**`, `.github/actions/**`, and the settings files.
+- Hooks:
+
+| Hook                                                                  | Script                                                  | What it does                                                                                                                                                       |
+| --------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PostToolUse` on `Edit`, `Write`, `MultiEdit` (PR #55)                | `tooling/eslint-config/scripts/lint-on-edit.mjs`        | Runs ESLint and tsc for the project of the edited file. It reports findings and never blocks.                                                                      |
+| `PostToolUse` on edit tools and `Bash`, `PostToolUseFailure` on `Bash` | `tooling/repo-checks/scripts/stop-gate.mjs`             | Records the source files that each agent changes. Records the proof of a passing `rush test` or `rush verify` (file hashes).                                       |
+| `Stop`, `SubagentStop` (PR #65)                                       | `stop-gate.mjs`                                         | Verify gate. Blocks the stop while an edited source file has no proof. It runs no tests. The main session can defer with `stop-gate.mjs defer "<reason>"`.        |
+| `PreToolUse` on `Bash` (PR #66)                                       | `stop-gate.mjs snapshot`, then `stop-gate.mjs commit`   | The snapshot stores file hashes before a command. The commit gate denies `git commit` while a staged source file has no passing `rush typecheck` or `rush verify`. |
+
+- A gate error blocks the stop (or denies the commit) and shows the error. A hook timeout (10 seconds) lets the command go on. The owner turns both gates off with `FACTORY_STOP_GATE=off` in the shell or the user settings. The repo settings do not hold this variable. Detail: [commands.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/guides/commands.md).
+- Writer subagents run one at a time. Only read-only subagents run in parallel.
 - Deploy rule: root `CLAUDE.md` rule 4. Agents never run `cdk deploy`. Agents test locally. The owner deploys.
-- The agent shows real `rush verify` output before it says "done" (rule 1). No hook enforces this.
+- The agent shows real `rush verify` output before it says "done" (rule 1). The verify gate checks only that a passing `rush test` covers each edited source file.
 
 ---
 
@@ -179,30 +191,45 @@ Allowlists and rule files (`.gitleaks.toml`, `.github/zizmor.yml`, `audit-ci.jso
 
 ### 4.1 Skills (`.claude/skills/<name>/SKILL.md`)
 
-| Skill                   | Purpose                                                                                                                  |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `implement-feature`     | The main flow: read CLAUDE.md and REVIEW.md, plan, write a failing test, write code, run `verify`, run `pre-pr`, open the PR |
-| `verify`                | Run build, lint, typecheck, test, and e2e for changed projects. Run `cdk synth` for changed infra. Show the real output   |
-| `e2e-verify`            | Run `rush e2e`, run the Bruno collections, check Playwright traces, run `cdk synth` and a read-only `cdk diff` for infra  |
-| `pre-pr`                | Up to 3 review rounds before a PR: `bug-hunt`, then the built-in simplify, code-review, and security-review. Then stop    |
-| `bug-hunt`              | Spawn the `fresh-reviewer` agent on the diff. Find the root cause and the bug class                                       |
-| `pr-description`        | Write the PR body: Summary, Linked issue, Testing, Risk tier, How to revert, Feature flag                                 |
-| `scaffold`              | Make a shared package, a bare project, or add a part (`rush new`, `rush add-part`)                                        |
-| `new-api-route`         | Zod schema, pure domain function, Fastify route, inject tests, Bruno request                                              |
-| `new-web-page`          | Next.js page, component tests, Playwright spec with axe                                                                   |
-| `new-cdk-construct`     | Construct, assertion tests, cdk-nag clean                                                                                 |
-| `use-platform-resource` | Read a platform value from SSM. Ask for a new platform resource                                                           |
-| `api-docs`              | Read, search, and extend the Bruno collection                                                                             |
-| `explain-area`          | Write an explainer for one slice of code in `docs/explainers/`                                                            |
-| `incident-to-eval`      | Turn a revert or incident into a case in `evals/reviewer/`                                                                |
+Core skills (14):
+
+| Skill                   | Purpose                                                                                                                                         |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `implement-feature`     | The main flow: read CLAUDE.md and REVIEW.md, plan, write a failing test, write code, run `verify`, run `pre-pr`, open the PR                    |
+| `verify`                | Run build, lint, typecheck, test, and e2e for changed projects. Run `cdk synth` for changed infra. Show the real output                          |
+| `e2e-verify`            | Run `rush e2e`, run the Bruno collections, check Playwright traces, run `cdk synth` and a read-only `cdk diff` for infra                         |
+| `pre-pr`                | Up to 3 review rounds before a PR. Each round: a spec pass (`spec-reviewer`), then `bug-hunt`, then the built-in simplify, code-review, and security-review |
+| `bug-hunt`              | Spawn the `fresh-reviewer` agent on the diff. Find the root cause and the bug class                                                              |
+| `pr-description`        | Write the PR body: Summary, Linked issue, Testing, Risk tier, How to revert, Feature flag                                                        |
+| `scaffold`              | Make a shared package, a bare project, or add a part (`rush new`, `rush add-part`)                                                               |
+| `new-api-route`         | Zod schema, pure domain function, Fastify route, inject tests, Bruno request                                                                     |
+| `new-web-page`          | Next.js page, component tests, Playwright spec with axe                                                                                          |
+| `new-cdk-construct`     | Construct, assertion tests, cdk-nag clean                                                                                                        |
+| `use-platform-resource` | Read a platform value from SSM. Ask for a new platform resource                                                                                  |
+| `api-docs`              | Read, search, and extend the Bruno collection                                                                                                    |
+| `explain-area`          | Write an explainer for one slice of code in `docs/explainers/`                                                                                   |
+| `incident-to-eval`      | Turn a revert or incident into a case in `evals/reviewer/`                                                                                       |
+
+Factory skills (5, 19 skills in all) for an M or L feature (the owner starts each one by hand; see [[Ticket Workflow]], section "Designed work"):
+
+| Skill           | Purpose                                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `brainstorm`    | Turn an idea into an agreed `docs/designs/<slug>/brief.md`. Ask open questions, run 8 `lens-reviewer` agents in parallel, record an owner decision for each finding |
+| `design`        | Write `docs/designs/<slug>/design.md` from the brief and `template.md`, section by section with the owner. EARS requirements with R-IDs                      |
+| `design-review` | Run 5 read-only `design-reviewer` agents (comprehension, critic, code fit, readiness, consistency). The owner decides each finding. Open the design PR       |
+| `plan-tickets`  | Split a merged design into one parent issue and one sub-issue for each task. Score each task. The owner approves all text before the issues exist            |
+| `work-ticket`   | Work one ticket (`/work-ticket <n>`): check it is ready, claim it, branch, run `implement-feature`, watch CI, stop at the caps. Never merges                |
 
 ### 4.2 Agents (`.claude/agents/`)
 
-All three agents are read-only and run locally. They never deploy.
+All six agents are read-only and run locally. They never deploy.
 
 - `fresh-reviewer`: gets only the diff, CLAUDE.md, and REVIEW.md. It gives file and line evidence.
 - `security-reviewer`: auth, input validation, secrets, and IAM in CDK.
 - `infra-reviewer`: IAM least privilege, stateful resources, cost, and `cdk diff` replacements.
+- `lens-reviewer` (PR #67): reviews a brief through one lens. It has no Bash tool.
+- `design-reviewer` (PR #69): reviews a draft design for one stage.
+- `spec-reviewer` (PR #71, Opus): checks that each Acceptance item of an issue has code and a test in the diff that fails without it, and that no test or value is faked. `pre-pr` runs it first in each round.
 
 ---
 
@@ -210,8 +237,8 @@ All three agents are read-only and run locally. They never deploy.
 
 Actions are pinned by SHA. Each workflow sets least-privilege `permissions:`. The workflows are in `.github/workflows`:
 
-- `ci.yml`: pull requests only, any target branch. The diff is the PR head against the merge base with the target.
-  - Job `plan`: `rush check`, the tsconfig check, doc lint (`tooling/repo-checks`, PR #62), `rush audit` when the pnpm lockfile changed, and the list of impacted projects.
+- `ci.yml`: pull requests only, any target branch. It runs again when a label is added or removed. The diff is the PR head against the merge base with the target.
+  - Job `plan`: `rush check`, the tsconfig check, doc lint (`tooling/repo-checks/scripts/doc-lint.mjs`, PR #62), the test guard (`test-guard.mjs`, PR #64), `rush audit` when the pnpm lockfile changed, and the list of impacted projects.
   - Job `project`: one job for each impacted project. It builds with `--to`, then runs lint, typecheck, test, the coverage check on changed lines, and e2e, each with `--only`. It sets up through the `repo-setup` action.
   - Job `knip`: Knip on the whole repo.
   - Job `workflow-lint`: actionlint, zizmor, and pinact.
@@ -219,7 +246,11 @@ Actions are pinned by SHA. Each workflow sets least-privilege `permissions:`. Th
 - `secrets.yml`: gitleaks over the PR commits. The required check is `gitleaks`.
 - `warm-cache.yml`: on push to `main` and by hand. It saves the build caches.
 
-CI does not run `cdk synth`. cdk-nag runs inside the infra unit tests. The `verify` skill runs `cdk synth` for infra changes.
+Doc lint fails when a tracked Markdown file links to a missing file, names a missing path in a code span, or names an unknown Rush command. A file in `docs/designs/` is scanned only when its front matter has `status: implemented`.
+
+The test guard fails a PR that deletes a test file, removes `it` or `test` calls, adds `.skip` or `.only`, adds `eslint-disable` or `@ts-ignore`, lowers a coverage threshold, or changes a check config (lint, test, type, knip, commit, audit, the guard, the workflows). With the `risk:high` label each finding is a warning. CI runs the guard from the base commit, so a PR cannot weaken the guard that checks it.
+
+CI does not run `cdk synth`. cdk-nag runs inside the infra unit tests. The `verify` skill runs `cdk synth` for infra changes. CI does not deploy. Agents never deploy (root `CLAUDE.md` rule 4).
 
 ---
 
@@ -255,6 +286,7 @@ Repo settings: public repo, CodeQL default setup, secret scanning, push protecti
 - `REVIEW.md` (root), `projects/<name>/REVIEW.md`, `platform/REVIEW.md`, and templates in `docs/templates/` for api, web, and infra.
 - `docs/standards/` (rules), `docs/guides/` (how to work in one part), `docs/adr/` (decisions: 0001 to 0006 and 0008 to 0011), `docs/runbooks/rollback.md`, and `docs/onboarding.md`.
 - `.github/pull_request_template.md` and the issue form `.github/ISSUE_TEMPLATE/ticket.yml`.
+- `docs/designs/<slug>/` holds the brief and the design of an M or L feature. A design can describe future work. Doc lint scans a design only when it has `status: implemented`. The software factory design is `docs/designs/software-factory/design.md`.
 - Plan, status, and ticket rules live in this wiki, not in `docs/`.
 
 ---
@@ -267,6 +299,10 @@ Repo settings: public repo, CodeQL default setup, secret scanning, push protecti
 | Fresh-context diff review                              | `fresh-reviewer` agent, `bug-hunt` skill (local)                                               |
 | Bug-hunt, simplify, and e2e skills                     | `pre-pr`, `e2e-verify`                                                                         |
 | Hooks run linters while the agent edits                | `lint-on-edit.mjs` PostToolUse hook                                                            |
+| Hooks check the agent before it stops or commits       | Verify gate (`Stop`, `SubagentStop`) and commit gate (`PreToolUse`), `stop-gate.mjs`           |
+| Tests and checks stay in place                         | Test guard in CI (`test-guard.mjs`)                                                            |
+| Docs match the code                                    | Doc lint in CI (`doc-lint.mjs`)                                                                |
+| Spec review of the diff                                | `spec-reviewer` agent, first pass of `pre-pr`                                                  |
 | CLAUDE.md and REVIEW.md                                | Root and per-area files                                                                        |
 | Fix recurring flags at the source                      | `incident-to-eval` skill, lint rules                                                           |
 | Required CI                                            | `ci.yml` (`ci-result`), `secrets.yml` (`gitleaks`)                                             |
@@ -278,7 +314,7 @@ Repo settings: public repo, CodeQL default setup, secret scanning, push protecti
 | Always-human paths                                     | CODEOWNERS                                                                                     |
 | Feature flags                                          | `packages/flags` (env and JSON providers)                                                      |
 | Fast rollback                                          | Revert PR ([rollback runbook](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/runbooks/rollback.md), step C) |
-| Round cap                                              | `pre-pr` skill (3 rounds), root `CLAUDE.md` rule 12                                            |
+| Round cap                                              | `pre-pr` skill (3 rounds), `work-ticket` skill (CI cap), root `CLAUDE.md` rule 12              |
 | Incidents become evals                                 | `evals/reviewer/`                                                                              |
 
 ---
@@ -288,8 +324,9 @@ Repo settings: public repo, CodeQL default setup, secret scanning, push protecti
 1. **Wave 1: foundation, docs, skills.** Done. Rush, tooling, git hooks, security configs, docs, skills, agents.
 2. **Wave 2: code.** Done. Shared packages, the sample project (contracts, Fastify API, Next.js web, Bruno, Playwright), local Jaeger.
 3. **Wave 3: platform, infra, CI.** In progress (owner go-ahead 2026-10-22). Done so far: `platform/infra` (Cognito user pool with Google sign-in, SSM parameters), `packages/cdk-constructs`, the sample CDK app, and the three workflows. See [[Status]] section 5.
+4. **Software factory build.** In progress. Steps 1 to 6 are done: rules, doc lint and test guard in CI, the verify gate and commit gate, and the skills `brainstorm`, `design`, `design-review`, `plan-tickets`, and `work-ticket`. Step 7 (deploy on merge) is next. Design: [docs/designs/software-factory/design.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/designs/software-factory/design.md). State: [[Status]] section 6.
 
-After the waves 1 and 2, the owner removed the gate system (PR #43). Later PRs #44 to #57 are in [[Status]] section 0.
+After the waves 1 and 2, the owner removed the gate system (PR #43). Later PRs #44 to #71 are in [[Status]] section 0.
 
 ---
 
@@ -311,7 +348,7 @@ After the waves 1 and 2, the owner removed the gate system (PR #43). Later PRs #
 4. **Environments:** `local` and `prod` only ([ADR 0011](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/adr/0011-local-and-prod-environments.md)). One AWS account. Platform deploys only `prod`.
 5. **Single maintainer.** No bot account. Agent PRs use the owner's GitHub user. The owner reviews and merges each PR. GitHub enforces no approval count.
 6. **Deploy rule.** Root `CLAUDE.md` rule 4: never `--no-verify`, `git push --force`, `cdk deploy`, or `cdk destroy`. Agents do not deploy. The owner deploys.
-7. **Orchestration.** The main session plans, delegates, verifies, and commits. Opus does hard work (security, architecture). Sonnet does normal features, tests, and reviews. Haiku does Markdown and mechanical edits.
+7. **Orchestration.** The main session plans, delegates, verifies, and commits. Opus does hard work (security, architecture). Sonnet does normal features, tests, and reviews. Haiku does Markdown and mechanical edits. Writer subagents run one at a time. Only read-only subagents run in parallel.
 8. **TypeScript and JavaScript only.**
 9. **Bruno for API docs and tests. Playwright for web.**
    - Bruno collection in `projects/<name>/bruno/`: `bruno.json`, `environments/local.bru`, one folder for each resource, one `.bru` file for each route. Each request has a `docs` block and `assert` or `tests` blocks. Secrets are read as `{{process.env.X}}`.
@@ -327,13 +364,14 @@ After the waves 1 and 2, the owner removed the gate system (PR #43). Later PRs #
     - Rules: [observability.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/standards/observability.md).
 11. **Hierarchical agent docs.** Root `CLAUDE.md` is a table of contents. Nested `CLAUDE.md` files hold area rules. Detail lives in `docs/` and skills.
 12. **Dependencies.** `rush add -p <pkg>`. No human approval when `rush audit` passes. If it fails, stop and ask the owner.
-13. **Reviewer agents run locally only.** The owner starts each ticket by hand.
+13. **Reviewer agents run locally only.** The owner starts each ticket by hand (`/work-ticket <n>`).
+14. **Designs can describe future work.** Only `docs/designs/` is exempt from the rule that docs show only what the code does. Git worktrees and CI checkouts are allowed (rule 13 bans only copies outside git). CI is the only prod deployer.
 
 ---
 
 ## 13. Current state
 
-Wave 3 is in progress (owner go-ahead 2026-10-22). The latest change is PR #57 (2026-11-05). The repo has 0 open issues. New work uses the issue form. The build state, the merged PRs, and the open facts are in [[Status]].
+Wave 3 is in progress (owner go-ahead 2026-10-22). The software factory build has steps 1 to 6 done. Step 7 (deploy on merge) is next. The latest change is PR #71 (2026-11-06). One issue is open: #63, the build tracker. New work uses the issue form. The build state, the merged PRs, and the open facts are in [[Status]]. The factory design is [docs/designs/software-factory/design.md](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/designs/software-factory/design.md).
 
 ---
 
@@ -344,11 +382,11 @@ Facts of the original plan (2026-10-22) that changed:
 - **Sample projects.** The plan had `sample-fullstack` and `sample-api-only`, each with separate `contracts`, `web`, `api`, and `infra` packages. They became one `projects/sample` with one package ([ADR 0010](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/adr/0010-single-package-projects.md)). `projects/national-parks-tracker` was added.
 - **Names.** `@shared/*` became `@vprprudhvi/shared-*`. The tags `project:<name>` and `kind:<kind>` became `project/<name>`, `shared`, `tooling`, and `platform`.
 - **Environments.** `dev`, `staging`, and `prod` became `local` and `prod` ([ADR 0011](https://github.com/vpr1995/prudhvi-software-factory/blob/main/docs/adr/0011-local-and-prod-environments.md)). A staged release flow was not built.
-- **Gates (PR #43, 2026-11-04).** The gate system, all Claude hooks, the Stop hook, the anti-skip scan, the gate fixtures, and the gate-file protection were removed. Python and Go support (sample `api-py` and `api-go`, their CDK constructs, guides, skills, and ADR 0007) was removed.
+- **Gates (PR #43, 2026-11-04).** The gate system, all Claude hooks (new small hooks came back, see Hooks below), the Stop hook, the anti-skip scan, the gate fixtures, and the gate-file protection were removed. Python and Go support (sample `api-py` and `api-go`, their CDK constructs, guides, skills, and ADR 0007) was removed.
 - **Security tools.** Opengrep, OSV-Scanner, and Checkov were removed in PR #53. TruffleHog, njsscan, cfn-lint, and Scorecard were never set up. The dependency-cruiser config was deleted in PR #45. The 90 percent diff-coverage idea became the 80 percent changed-line check (PR #55).
 - **Workflows.** The plan listed `sast.yml`, `deps.yml`, `infra.yml`, `claude-review.yml`, `risk-classify.yml`, `nightly.yml`, `release.yml`, `rollback.yml`, and `scorecard.yml`. They were not built. Only `ci.yml`, `secrets.yml`, and `warm-cache.yml` exist.
-- **Other items not built.** Stryker mutation tests, the `check-gates` and `classify-risk` scripts, `scripts/gh-setup.sh`, the GitHub merge queue, GitHub Environments, OpenNext web deploy, Route53 and ACM resources, snapshot tests for stacks, and the branch-name CI check.
+- **Other items not built.** Stryker mutation tests, the `check-gates` and `classify-risk` scripts, `scripts/gh-setup.sh`, the GitHub merge queue, OpenNext web deploy, Route53 and ACM resources, snapshot tests for stacks, and the branch-name CI check.
 - **Review rules.** The plan had a bot account (GitHub App) for agent PRs and tiered approval counts (0, 1, 2). The owner dropped both. The agent sets a `risk:*` label. The owner reviews and merges.
 - **Labels.** `lint-exception`, `test-removal`, `large-pr`, and `go` were deleted on 2026-11-05.
-- **Hooks.** The plan had Claude hooks for session start, prompt context, and the Stop hook. The repo has one PostToolUse hook (`lint-on-edit.mjs`, PR #55) and deny rules (PR #57).
+- **Hooks.** The plan had Claude hooks for session start, prompt context, and the Stop hook. PR #43 removed all hooks. Small new hooks came back: lint-on-edit (PR #55), the verify gate on `Stop` and `SubagentStop` (PR #65), and the commit gate on `PreToolUse` (PR #66). There are no session-start or prompt-context hooks. Deny rules came back in PRs #57, #61, and #65.
 - **Wave 4.** The gate fixtures script and the activation of `.claude/settings.pending.json` were dropped.
